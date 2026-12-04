@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { gstinFor, newPan } from './helpers.js';
 
 const app = createApp();
 const PLATFORM = { authorization: 'Bearer test-platform-token-0123456789abcdef0123' };
@@ -39,7 +40,7 @@ describe('public API /api/v1', () => {
 
   it('refuses missing or revoked keys', async () => {
     expect((await request(app).get('/api/v1/company')).status).toBe(401);
-    const k = await keyFor(companyId, 'temp');
+    const k = await keyFor(companyId, 'app:temp');
     expect((await request(app).get('/api/v1/company').set(k)).status).toBe(200);
     await request(app).post(`/api/platform/companies/${companyId}/api-keys/${k.id}/revoke`).set(PLATFORM).expect(200);
     expect((await request(app).get('/api/v1/company').set(k)).status).toBe(401);
@@ -83,12 +84,80 @@ describe('public API /api/v1', () => {
   });
 
   it('a key only does what its permissions allow, and only in its company', async () => {
-    const reader = await keyFor(companyId, 'reports', ['reports.view']);
+    const reader = await keyFor(companyId, 'app:reports', ['reports.view']);
     expect((await request(app).get('/api/v1/reports/balance-sheet?asOf=2027-03-31').set(reader)).status).toBe(200);
     expect((await request(app).post('/api/v1/years/2026-27/close').set(reader).send({})).status).toBe(403);
     const other = await request(app).post('/api/platform/companies').set(PLATFORM).send({ name: 'Other Ltd', template: 'MSME_TRADING' });
     const otherKey = await keyFor(other.body.id, 'erp');
     const v = await request(app).get('/api/v1/vouchers?type=RV').set(gold);
     expect((await request(app).get(`/api/v1/vouchers/${v.body.items[0].id}`).set(otherKey)).status).toBe(404);
+  });
+});
+
+describe('product names, tenants and GST over the API', () => {
+  it('reserves Integrata product names and keeps one tenant per company and product', async () => {
+    const c = await request(app).post('/api/platform/companies').set(PLATFORM).send({ name: 'Names Ltd', template: 'MSME_TRADING' });
+    const make = (product: string, productTenant?: string) => request(app).post(`/api/platform/companies/${c.body.id}/api-keys`).set(PLATFORM).send({ name: 'Test key', product, productTenant });
+    expect((await make('tally')).body.code).toBe('INVALID_PRODUCT');
+    expect((await make('ledger')).body.code).toBe('INVALID_PRODUCT');
+    expect((await make('app:tally')).status).toBe(201);
+    const gold = await make('gold', 'society-17');
+    expect(gold.body.productTenant).toBe('society-17');
+    expect((await make('gold', 'society-18')).status).toBe(409);
+    expect((await make('gold', 'society-17')).status).toBe(201);
+    const key = { authorization: `Bearer ${gold.body.key}` };
+    const accs = await request(app).get('/api/v1/accounts').set(key);
+    const id = (code: string) => accs.body.items.find((a: { code: string }) => a.code === code).id;
+    const v = await request(app).post('/api/v1/vouchers').set(key).send({ type: 'RV', date: '2026-12-01', narration: 'Cash sale', lines: [{ accountId: id('1001'), debit: '10' }, { accountId: id('4002'), credit: '10' }] });
+    expect(v.status).toBe(201);
+    expect(v.body.sourceTenant).toBe('society-17');
+  });
+
+  it('registers a GSTIN, raises an invoice once per key, and serves GSTR-1 and GSTR-3B', async () => {
+    const pan = newPan();
+    const c = await request(app).post('/api/platform/companies').set(PLATFORM).send({ name: 'Pumps Ltd', template: 'MSME_TRADING', pan, stateCode: '33' });
+    const erp = await keyFor(c.body.id, 'erp');
+    const admin = await keyFor(c.body.id, 'app:setup', ['gst.manage', 'parties.manage', 'accounts.manage']);
+    const reg = await request(app).post('/api/v1/gst/registrations').set(admin).send({ gstin: gstinFor('33', pan), code: 'TN', name: 'Chennai', registeredFrom: '2020-04-01' });
+    expect(reg.status).toBe(201);
+    expect((await request(app).post('/api/v1/gst/registrations').set(erp).send({})).status).toBe(403);
+    const types = await request(app).get('/api/v1/company').set(erp);
+    expect(types.status).toBe(200);
+    const accs = await request(app).get('/api/v1/accounts').set(erp);
+    const id = (code: string) => accs.body.items.find((a: { code: string }) => a.code === code).id;
+    const ar = accs.body.items.find((a: { code: string }) => a.code === '1100');
+    const cust = await request(app).post('/api/v1/parties').set(erp).send({ kind: 'CUSTOMER', name: 'Anna Traders', partyTypeId: ar.partyTypeId, addresses: [{ gstin: gstinFor('33', newPan()) }] });
+    expect(cust.status).toBe(201);
+    const body = { direction: 'SALE', date: '2026-11-05', partyId: cust.body.id, source: { type: 'sales_invoice', id: 'SINV-42' },
+      lines: [{ description: 'Pump', hsnSac: '8413', rate: 18, taxableValue: '25000', accountId: id('4001') }] };
+    // A retry while the first is still running is told to wait; once done, the same key answers the same document.
+    const [x, busy] = await Promise.all([
+      request(app).post('/api/v1/tax-documents').set(erp).set('Idempotency-Key', 'sales-invoice-42').send(body),
+      request(app).post('/api/v1/tax-documents').set(erp).set('Idempotency-Key', 'sales-invoice-42').send(body),
+    ]);
+    expect([x.status, busy.status]).toContain(201);
+    const y = await request(app).post('/api/v1/tax-documents').set(erp).set('Idempotency-Key', 'sales-invoice-42').send(body);
+    const first = x.status === 201 ? x : busy;
+    expect(y.body.id).toBe(first.body.id);
+    expect(first.body).toMatchObject({ number: 'TNI/2627/00001', sourceProduct: 'erp', sourceId: 'SINV-42', total: { amount: '29500.00' } });
+    const list = await request(app).get('/api/v1/tax-documents?direction=SALE').set(erp);
+    expect(list.body.total).toBe(1);
+    const g1 = await request(app).get(`/api/v1/gst/returns/gstr-1?gstin=${reg.body.gstin}&from=2026-11-01&to=2026-11-30`).set(erp);
+    expect(g1.body.b2b).toHaveLength(1);
+    const g3 = await request(app).get(`/api/v1/gst/returns/gstr-3b?gstin=${reg.body.gstin}&from=2026-11-01&to=2026-11-30`).set(erp);
+    expect(g3.body.outward['3.1a'].cgst.amount).toBe('2250.00');
+    const o = await request(app).get('/api/v1/openapi.json');
+    expect(o.body.paths['/tax-documents']).toBeTruthy();
+  });
+
+  it('answers the association question for one apartment', async () => {
+    const c = await request(app).post('/api/platform/companies').set(PLATFORM).send({ name: 'Lake View RWA', template: 'ASSOCIATION' });
+    const gold = await keyFor(c.body.id, 'gold');
+    const r = await request(app).post('/api/v1/gst/association/check').set(gold).send({ amount: '9000', months: 1, date: '2026-12-01' });
+    expect(r.body).toMatchObject({ taxability: 'TAXABLE', rate: '18', tax: { amount: '1620.00' } });
+    const q = await request(app).post('/api/v1/gst/association/check').set(gold).send({ amount: '22500', months: 3, date: '2026-12-01' });
+    expect(q.body).toMatchObject({ taxability: 'EXEMPT', monthly: { amount: '7500.00' } });
+    const s = await request(app).get('/api/v1/gst/association/2026-27').set(gold);
+    expect(s.body.status).toBe('NOT_REQUIRED');
   });
 });

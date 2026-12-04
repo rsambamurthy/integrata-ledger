@@ -2,6 +2,7 @@
 import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { HttpError } from '@integrata/server-kit';
 import { db, schema, type Tx } from '../db/index.js';
+import { gstinProblem, isStateCode } from '../lib/gst.js';
 import { audit } from '../lib/audit.js';
 import { toPaise, fromPaise } from '../lib/money.js';
 import { TEMPLATES } from './templates.js';
@@ -106,7 +107,6 @@ export interface PartyInput {
   openingBalance?: string | null; openingSide?: 'DEBIT' | 'CREDIT' | null; openingDate?: string | null; addresses?: AddressInput[];
 }
 
-const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const KIND_PREFIX: Record<PartyInput['kind'], string> = { CUSTOMER: 'CUS', SUPPLIER: 'SUP', BANK: 'BNK', UNIT: 'UNT', OTHER: 'OTH' };
 
 async function nextPartyCode(tx: Tx, companyId: string, kind: PartyInput['kind']) {
@@ -117,7 +117,10 @@ async function nextPartyCode(tx: Tx, companyId: string, kind: PartyInput['kind']
 
 function checkAddresses(list: AddressInput[] = []) {
   for (const a of list) {
-    if (a.gstin && !GSTIN.test(a.gstin)) throw new HttpError(400, `${a.gstin} is not a valid GSTIN`, undefined, 'INVALID_GSTIN');
+    if (a.gstin) a.gstin = a.gstin.trim().toUpperCase();
+    const wrong = a.gstin ? gstinProblem(a.gstin) : null;
+    if (wrong) throw new HttpError(400, `${a.gstin}: ${wrong}`, undefined, 'INVALID_GSTIN');
+    if (a.stateCode && !isStateCode(a.stateCode)) throw new HttpError(400, `${a.stateCode} is not a GST state code`, undefined, 'INVALID_STATE');
     if (a.gstin && a.stateCode && a.gstin.slice(0, 2) !== a.stateCode) throw new HttpError(400, `GSTIN ${a.gstin} belongs to state ${a.gstin.slice(0, 2)}, not ${a.stateCode}`, undefined, 'GSTIN_STATE');
   }
 }

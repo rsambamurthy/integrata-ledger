@@ -15,6 +15,13 @@
       "when": 1796373441225,
       "tag": "0001_numbering",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796380977701,
+      "tag": "0002_gst",
+      "breakpoints": true
     }
   ]
 }

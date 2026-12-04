@@ -57,11 +57,36 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   `api.idempotencySweep`), and also stored on the voucher (`<product>:<key>`) so a replay after 24 h still posts once.
   Input schemas are named exports and describe the API at `/api/v1/openapi.json` (`ROUTES`).
 - Platform API `/api/platform` (`routes/platform.ts`): create a company, set `seriesPerProduct`, issue and revoke API keys.
+- Who posts: `lib/products.ts`. Integrata products have reserved names (`gold`, `erp`, `vendorgate`…); anything else
+  is `app:<name>`; `ledger` / `manual` are never issued. A key may carry `productTenant` (the product's own workspace,
+  e.g. Gold's association id), copied onto every voucher as `source_tenant`; a company takes one tenant per product.
+- **GST** (`services/gst/`, rules in `lib/gst.ts`):
+  - Registrations (`gst_registrations`): the company's GSTINs (PAN must match), each with a 2–3 letter `code` that
+    starts its outward numbers: `TNI/2627/00001` (I invoice, C credit note, D debit note; ≤16 characters, rule 46).
+  - `createTaxDocument` (`documents.ts`) is the one way in for GST invoices and notes, sales and purchases. It copies
+    onto the document everything a return reads (party name / GSTIN / state, place of supply, HSN, rates, the tax
+    split) and posts the voucher in the same transaction through `insertVoucher` (sales: the voucher number is the
+    GST number). Place of supply is never guessed (the ERP defaulted to CGST + SGST). Tax is worked out per line in
+    paise (`taxOn`, `splitTax`: the odd paisa to SGST). Reverse charge, exports / SEZ with or without IGST,
+    nil / exempt / non-GST and `NOT_SUPPLY` (collected for someone else: in the books, never in a return) are lines'
+    or documents' own fields. GST account codes per template: `TEMPLATES[...].gst`.
+  - Returns (`returns.ts`) read only the documents' copies — correcting a master never restates a filed period:
+    GSTR-1 (B2B, B2CL, exports, B2CS, table 8, CDNR / CDNUR, HSN split B2B / B2C, table 13 documents issued) and
+    GSTR-3B (3.1 a–e, 4A(3), 4A(5), an indicative payment with the rule 88A set-off in `setOff`).
+  - Limits that the law sets are **dated settings** (`services/settings.ts`, `companies.settings`): B2CL ₹2.5 lakh,
+    ₹1 lakh from 1 Aug 2024; association ₹5,000 then ₹7,500 from 25 Jan 2018, ₹20 lakh turnover, 18%. Change them by
+    adding a dated entry (`PATCH /api/v1/gst/settings`), never in code.
+  - Associations (`lib/associationGst.ts`, Circular 109/28/2019): a line with `memberCharge: { months }` is exempt up
+    to the monthly limit per apartment and taxed on the **whole** amount above it; the reason is kept on the line
+    (`rule`). `services/gst/association.ts` gives the year's position from the books (registration needed only when
+    turnover is above the limit and some apartment pays above the monthly limit). An unregistered association can't
+    raise a tax document (`NOT_REGISTERED`); it posts plain vouchers.
+  - Permissions `gst.documents`, `gst.returns`, `gst.manage`. Tests: `tests/gst.test.ts`.
+- Postgres errors: `lib/pg.ts` (`isUniqueViolation`) — Drizzle wraps the driver's error, so never read `e.code`.
 - App and start-up: `app.ts` (the kit's security headers, `no-store`, `/api/health` with a database check, error
   handler), `main.ts` (migrations, pg-boss jobs, listen). Deploy: `Dockerfile`, `railway.json`.
 
 ## Release 1 still to come (design doc order)
-GST (from the ERP, with the fixes: GSTR-1 from the invoice's snapshotted GSTIN, GSTIN per address, one address model,
-opening balance dates) and GST for associations (18% above ₹20 lakh turnover and ₹7,500 per member per month, on the
-full amount); Gold posting by events; screens on `@integrata/ui` with the product switcher; migration and comparison
-tool; the Park Avenue pilot.
+Gold posting by events (and the "Connect to Integrata Ledger" link through the Integrata organisation); screens on
+`@integrata/ui` with the product switcher; migration and comparison tool; the Park Avenue pilot. GST not yet:
+e-invoice (IRN) and e-way bills, 2B matching (release 3), round-off on invoices, B2C amendments tables.

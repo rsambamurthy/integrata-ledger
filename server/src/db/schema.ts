@@ -35,6 +35,8 @@ export const companies = pgTable('companies', {
   integrataOrgId: text('integrata_org_id'),
   /** Number each product's vouchers in its own series (GOLD-RV-2026-27-0001, ERP-RV-…) instead of one shared series. */
   seriesPerProduct: boolean('series_per_product').notNull().default(false),
+  /** Company settings checked by zod in services/settings.ts (association GST limits…). */
+  settings: jsonb('settings').notNull().default({}),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -124,6 +126,8 @@ export const vouchers = pgTable('vouchers', {
   status: voucherStatus('status').notNull().default('DRAFT'),
   /** Where it came from: product ('gold', 'erp', 'manual'…), record type and id. */
   sourceProduct: text('source_product').notNull().default('manual'),
+  /** The product's own workspace the entry came from (Gold's association id), from the API key. */
+  sourceTenant: text('source_tenant'),
   sourceType: text('source_type'),
   sourceId: text('source_id'),
   /** One event never posts twice. */
@@ -199,6 +203,8 @@ export const apiKeys = pgTable('api_keys', {
   hash: text('hash').notNull().unique(),
   /** Which product posts with it ('gold', 'erp'…), recorded on its vouchers. */
   product: text('product').notNull().default('api'),
+  /** The product's own workspace this key posts for (Gold's association id); copied onto every voucher. */
+  productTenant: text('product_tenant'),
   permissions: text('permissions').array().notNull(),
   lastUsedAt: ts('last_used_at'),
   revokedAt: ts('revoked_at'),
@@ -214,3 +220,106 @@ export const apiIdempotency = pgTable('api_idempotency', {
   body: jsonb('body'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.scope, t.key] })]);
+
+// ── GST (release 1 PR 2) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export const gstDirection = pgEnum('gst_direction', ['SALE', 'PURCHASE']);
+export const gstDocKind = pgEnum('gst_doc_kind', ['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE']);
+/** How the whole document is supplied: ordinary, or zero-rated exports / SEZ with or without paying IGST. */
+export const gstSupplyType = pgEnum('gst_supply_type', ['REGULAR', 'EXPORT_WPAY', 'EXPORT_WOPAY', 'SEZ_WPAY', 'SEZ_WOPAY']);
+/** Each line: taxable, or one of the three kinds GSTR-1 table 8 / GSTR-3B 3.1(c)(e) report apart. */
+/** NOT_SUPPLY: collected for someone else (property tax, electricity an association passes on) — in the books, never in a return. */
+export const gstTaxability = pgEnum('gst_taxability', ['TAXABLE', 'EXEMPT', 'NIL_RATED', 'NON_GST', 'NOT_SUPPLY']);
+export const gstDocStatus = pgEnum('gst_doc_status', ['POSTED', 'CANCELLED']);
+
+/**
+ * The company's own GST registrations (the ERP's branches). One company may hold several GSTINs, one per state.
+ * `code` (2–3 letters, unique in the company) starts every outward document number of the registration, so numbers
+ * stay unique in the company's books and within the 16 characters GST allows: TNI/2627/00001.
+ */
+export const gstRegistrations = pgTable('gst_registrations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  gstin: text('gstin').notNull(),
+  stateCode: text('state_code').notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  address: text('address'),
+  registeredFrom: date('registered_from').notNull(),
+  cancelledFrom: date('cancelled_from'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [uniqueIndex('gst_registrations_gstin').on(t.companyId, t.gstin), uniqueIndex('gst_registrations_code').on(t.companyId, t.code)]);
+
+/**
+ * A GST document (invoice, credit or debit note), sales or purchase. Everything a return reports is **copied onto
+ * the document when it is made** — our GSTIN and state, the party's name, GSTIN and state, place of supply, and each
+ * line's HSN / SAC, description, unit, rate and tax split — so correcting a party or an item later never restates a
+ * period already filed (the ERP's GSTR-1 defect). Returns read these rows only, never the masters.
+ */
+export const taxDocuments = pgTable('tax_documents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  registrationId: uuid('registration_id').notNull().references(() => gstRegistrations.id),
+  direction: gstDirection('direction').notNull(),
+  kind: gstDocKind('kind').notNull(),
+  /** Outward: our legal number (≤16 characters). Inward: the supplier's number as printed. */
+  number: text('number').notNull(),
+  date: date('date').notNull(),
+  financialYear: text('financial_year').notNull(),
+  ourGstin: text('our_gstin').notNull(),
+  ourStateCode: text('our_state_code').notNull(),
+  partyId: uuid('party_id').notNull().references(() => parties.id),
+  partyName: text('party_name').notNull(),
+  partyGstin: text('party_gstin'),
+  partyStateCode: text('party_state_code'),
+  placeOfSupply: text('place_of_supply').notNull(),
+  supplyType: gstSupplyType('supply_type').notNull().default('REGULAR'),
+  reverseCharge: boolean('reverse_charge').notNull().default(false),
+  /** Credit / debit notes: the invoice they change. */
+  originalNumber: text('original_number'),
+  originalDate: date('original_date'),
+  exportDetails: jsonb('export_details'),
+  taxableValue: money('taxable_value').notNull(),
+  cgst: money('cgst').notNull(),
+  sgst: money('sgst').notNull(),
+  igst: money('igst').notNull(),
+  cess: money('cess').notNull(),
+  total: money('total').notNull(),
+  status: gstDocStatus('status').notNull().default('POSTED'),
+  voucherId: uuid('voucher_id').notNull().references(() => vouchers.id),
+  sourceProduct: text('source_product').notNull().default('manual'),
+  sourceTenant: text('source_tenant'),
+  sourceType: text('source_type'),
+  sourceId: text('source_id'),
+  idempotencyKey: text('idempotency_key'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('tax_documents_outward_number').on(t.companyId, t.ourGstin, t.financialYear, t.number).where(sql`${t.direction} = 'SALE'`),
+  uniqueIndex('tax_documents_inward_number').on(t.companyId, t.partyId, t.financialYear, t.kind, t.number).where(sql`${t.direction} = 'PURCHASE'`),
+  uniqueIndex('tax_documents_idempotency').on(t.companyId, t.idempotencyKey).where(sql`${t.idempotencyKey} is not null`),
+  index('tax_documents_period').on(t.companyId, t.ourGstin, t.date),
+]);
+
+export const taxDocumentLines = pgTable('tax_document_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  documentId: uuid('document_id').notNull().references(() => taxDocuments.id, { onDelete: 'cascade' }),
+  lineNo: integer('line_no').notNull(),
+  description: text('description').notNull(),
+  hsnSac: text('hsn_sac'),
+  uom: text('uom'),
+  quantity: numeric('quantity', { precision: 18, scale: 3 }),
+  taxability: gstTaxability('taxability').notNull(),
+  rate: numeric('rate', { precision: 5, scale: 2 }).notNull(),
+  cessRate: numeric('cess_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+  taxableValue: money('taxable_value').notNull(),
+  cgst: money('cgst').notNull(),
+  sgst: money('sgst').notNull(),
+  igst: money('igst').notNull(),
+  cess: money('cess').notNull(),
+  /** Income (sales) or expense / asset (purchases) account the taxable value goes to. */
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  /** Purchases: whether the tax can be claimed as input tax credit (else it is added to the cost). */
+  itcEligible: boolean('itc_eligible').notNull().default(true),
+  /** Associations: how the line's GST was decided (Circular 109/28/2019), kept for the auditor. */
+  rule: text('rule'),
+}, (t) => [index('tax_document_lines_document').on(t.documentId)]);

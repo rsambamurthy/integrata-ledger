@@ -12,6 +12,11 @@ export const permissions = definePermissions({
       { code: 'accounts.manage', label: 'Chart of accounts', requires: ['reports.view'] },
       { code: 'parties.manage', label: 'Customers, suppliers, banks and units', requires: ['reports.view'] },
     ] },
+    { name: 'GST', items: [
+      { code: 'gst.documents', label: 'Raise and cancel GST invoices and notes', requires: ['vouchers.view'] },
+      { code: 'gst.returns', label: 'GSTR-1, GSTR-3B and the association position', requires: ['reports.view'] },
+      { code: 'gst.manage', label: 'GST registrations and limits', requires: ['gst.returns'] },
+    ] },
     { name: 'Reports', items: [
       { code: 'reports.view', label: 'Ledgers, trial balance and financial statements' },
     ] },
@@ -26,11 +31,11 @@ export const permissions = definePermissions({
   ],
   roles: [
     { key: 'ADMIN', name: 'Administrator', permissions: 'all', locked: true },
-    { key: 'ACCOUNTANT', name: 'Accountant', description: 'Enters and posts vouchers', permissions: ['vouchers.post', 'vouchers.cancel', 'accounts.manage', 'parties.manage', 'reports.view'] },
+    { key: 'ACCOUNTANT', name: 'Accountant', description: 'Enters and posts vouchers', permissions: ['vouchers.post', 'vouchers.cancel', 'accounts.manage', 'parties.manage', 'reports.view', 'gst.documents', 'gst.returns'] },
     { key: 'APPROVER', name: 'Approver', description: "Posts others' drafts", permissions: ['vouchers.post', 'reports.view'] },
-    { key: 'AUDITOR', name: 'Auditor', description: 'Read-only, with the audit trail', permissions: ['vouchers.view', 'reports.view', 'audit.view'] },
+    { key: 'AUDITOR', name: 'Auditor', description: 'Read-only, with the audit trail', permissions: ['vouchers.view', 'reports.view', 'audit.view', 'gst.returns'] },
   ],
 });
 export type Permission = (typeof permissions.codes)[number];
 /** What a product posting with an API key gets by default. */
-export const PRODUCT_KEY_PERMISSIONS: Permission[] = ['vouchers.post', 'vouchers.cancel', 'parties.manage', 'reports.view'];
+export const PRODUCT_KEY_PERMISSIONS: Permission[] = ['vouchers.post', 'vouchers.cancel', 'parties.manage', 'reports.view', 'gst.documents', 'gst.returns'];

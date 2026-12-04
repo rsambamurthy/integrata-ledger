@@ -13,8 +13,17 @@ import * as companies from '../services/companies.js';
 import * as vouchers from '../services/vouchers.js';
 import * as reports from '../services/reports.js';
 import * as yearEnd from '../services/yearEnd.js';
+import * as gst from '../services/gst/documents.js';
+import { RegistrationBody, TaxDocumentBody } from '../services/gst/documents.js';
+import * as returns from '../services/gst/returns.js';
+import { associationStatus } from '../services/gst/association.js';
+import { Settings, saveSettings, settingsOf } from '../services/settings.js';
+import { decideMemberCharge } from '../lib/associationGst.js';
+import { taxOn } from '../lib/gst.js';
+import { money, toPaise } from '../lib/money.js';
+import { audit } from '../lib/audit.js';
 
-export interface ApiPrincipal { keyId: string; companyId: string; product: string; permissions: Set<Permission> }
+export interface ApiPrincipal { keyId: string; companyId: string; product: string; productTenant: string | null; permissions: Set<Permission> }
 declare module 'express-serve-static-core' { interface Request { api?: ApiPrincipal } }
 
 const store = sqlStore((text, params) => pool.query(text, params));
@@ -57,6 +66,10 @@ const PartyList = ListQuery.extend({ search: z.string().max(100).optional(), kin
 const Fy = z.string().regex(/^\d{4}(-\d{2})?$/, { error: 'Financial year like 2026-27' });
 export const CloseBody = z.object({ surplusAccountId: Id.optional() });
 
+export const GstinQuery = z.object({ gstin: z.string().toUpperCase(), from: z.iso.date(), to: z.iso.date() });
+export const DocumentList = z.object({ direction: z.enum(['SALE', 'PURCHASE']).optional(), gstin: z.string().toUpperCase().optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), ...ListQuery.shape });
+export const MemberChargeCheck = z.object({ amount: z.union([z.string(), z.number()]).transform(String), months: z.number().int().min(1).max(12).default(1), date: z.iso.date() });
+
 export const ROUTES: ApiRoute[] = [
   { method: 'get', path: '/company', summary: 'This key\'s company', tags: ['Company'] },
   { method: 'get', path: '/accounts', summary: 'Chart of accounts', tags: ['Accounts'] },
@@ -78,6 +91,18 @@ export const ROUTES: ApiRoute[] = [
   { method: 'get', path: '/reports/profit-and-loss', summary: 'Profit and loss / income and expenditure', tags: ['Reports'], query: Period },
   { method: 'get', path: '/reports/balance-sheet', summary: 'Balance sheet', tags: ['Reports'], query: AsOf },
   { method: 'get', path: '/reports/day-book', summary: 'Day book', tags: ['Reports'], query: Period },
+  { method: 'get', path: '/gst/registrations', summary: "The company's GSTINs", tags: ['GST'] },
+  { method: 'post', path: '/gst/registrations', summary: 'Add a GSTIN', tags: ['GST'], body: RegistrationBody, idempotent: true, statuses: { 201: 'Created' } },
+  { method: 'get', path: '/gst/settings', summary: 'GST and association limits in force, with their dates', tags: ['GST'] },
+  { method: 'patch', path: '/gst/settings', summary: 'Change dated GST limits (a new limit is added with its from date)', tags: ['GST'], body: Settings, idempotent: true },
+  { method: 'post', path: '/tax-documents', summary: 'Raise a GST invoice / note, or enter a supplier\'s (posts its voucher)', tags: ['GST'], body: TaxDocumentBody, idempotent: true, statuses: { 201: 'Created' } },
+  { method: 'get', path: '/tax-documents', summary: 'GST documents', tags: ['GST'], query: DocumentList },
+  { method: 'get', path: '/tax-documents/:id', summary: 'A GST document with its lines', tags: ['GST'] },
+  { method: 'post', path: '/tax-documents/:id/cancel', summary: 'Cancel a GST document and its voucher', tags: ['GST'], body: CancelBody, idempotent: true },
+  { method: 'get', path: '/gst/returns/gstr-1', summary: 'GSTR-1 for a GSTIN and period', tags: ['GST'], query: GstinQuery },
+  { method: 'get', path: '/gst/returns/gstr-3b', summary: 'GSTR-3B for a GSTIN and period', tags: ['GST'], query: GstinQuery },
+  { method: 'get', path: '/gst/association/:fy', summary: "An association's GST position for a year (Circular 109/28/2019)", tags: ['GST'] },
+  { method: 'post', path: '/gst/association/check', summary: 'Exempt or 18% for one apartment\'s maintenance', tags: ['GST'], body: MemberChargeCheck },
   { method: 'get', path: '/years/:fy', summary: 'Year-end preview and status', tags: ['Year end'] },
   { method: 'post', path: '/years/:fy/close', summary: 'Close a financial year', tags: ['Year end'], body: CloseBody, idempotent: true },
   { method: 'post', path: '/years/:fy/reopen', summary: 'Reopen a closed year', tags: ['Year end'], body: CancelBody, idempotent: true },
@@ -93,7 +118,7 @@ export function v1Router() {
       const k = await db.query.apiKeys.findFirst({ where: and(eq(schema.apiKeys.hash, hash), isNull(schema.apiKeys.revokedAt)) });
       if (!k) return null;
       db.update(schema.apiKeys).set({ lastUsedAt: new Date() }).where(eq(schema.apiKeys.id, k.id)).catch(() => {});
-      return { keyId: k.id, companyId: k.companyId, product: k.product, permissions: permissions.effective(k.permissions) as Set<Permission> };
+      return { keyId: k.id, companyId: k.companyId, product: k.product, productTenant: k.productTenant ?? null, permissions: permissions.effective(k.permissions) as Set<Permission> };
     },
     attach: (req, p) => { req.api = p; },
   }));
@@ -135,7 +160,7 @@ export function v1Router() {
     const b = validate(VoucherBody, req.body);
     const key = req.get('idempotency-key');
     const v = await vouchers.createVoucher(co(req), {
-      ...b, source: { product: req.api!.product, type: b.source?.type, id: b.source?.id },
+      ...b, source: { product: req.api!.product, tenant: req.api!.productTenant, type: b.source?.type, id: b.source?.id },
       idempotencyKey: key ? `${req.api!.product}:${key}` : null,
     }, actor(req));
     res.status(v.replayed ? 200 : 201).json(v);
@@ -158,6 +183,37 @@ export function v1Router() {
   }));
   r.get('/reports/balance-sheet', can('reports.view'), ah(async (req, res) => res.json(await reports.balanceSheet(co(req), validate(AsOf, req.query).asOf))));
   r.get('/reports/day-book', can('reports.view'), ah(async (req, res) => { const q = validate(Period, req.query); res.json(await reports.dayBook(co(req), q.from, q.to)); }));
+
+  // GST
+  r.get('/gst/registrations', can('gst.returns'), ah(async (req, res) => res.json({ items: await gst.listRegistrations(co(req)) })));
+  r.post('/gst/registrations', can('gst.manage'), ah(async (req, res) => res.status(201).json(await gst.addRegistration(co(req), validate(RegistrationBody, req.body), actor(req)))));
+  r.get('/gst/settings', can('gst.returns'), ah(async (req, res) => res.json(await settingsOf(co(req)))));
+  r.patch('/gst/settings', can('gst.manage'), ah(async (req, res) => {
+    const { before, after } = await saveSettings(co(req), validate(Settings, req.body));
+    await audit(db, { companyId: co(req), entity: 'company', entityId: co(req), action: 'SETTINGS', actor: actor(req), before, after });
+    res.json(await settingsOf(co(req)));
+  }));
+  r.post('/tax-documents', can('gst.documents'), ah(async (req, res) => {
+    const key = req.get('idempotency-key');
+    const b = validate(TaxDocumentBody, req.body);
+    const src = b.source;
+    const doc = await gst.createTaxDocument(co(req), b, {
+      actor: actor(req), idempotencyKey: key ? `${req.api!.product}:${key}` : null,
+      source: { product: req.api!.product, tenant: req.api!.productTenant, type: src?.type ?? null, id: src?.id ?? null },
+    });
+    res.status(doc.replayed ? 200 : 201).json(doc);
+  }));
+  r.get('/tax-documents', can('vouchers.view'), ah(async (req, res) => res.json(await gst.listTaxDocuments(co(req), validate(DocumentList, req.query)))));
+  r.get('/tax-documents/:id', can('vouchers.view'), ah(async (req, res) => res.json(await gst.getTaxDocument(co(req), validate(Id, req.params.id)))));
+  r.post('/tax-documents/:id/cancel', can('gst.documents'), ah(async (req, res) => res.json(await gst.cancelTaxDocument(co(req), validate(Id, req.params.id), validate(CancelBody, req.body).reason, actor(req)))));
+  r.get('/gst/returns/gstr-1', can('gst.returns'), ah(async (req, res) => { const q = validate(GstinQuery, req.query); res.json(await returns.gstr1(co(req), q.gstin, q.from, q.to)); }));
+  r.get('/gst/returns/gstr-3b', can('gst.returns'), ah(async (req, res) => { const q = validate(GstinQuery, req.query); res.json(await returns.gstr3b(co(req), q.gstin, q.from, q.to)); }));
+  r.get('/gst/association/:fy', can('gst.returns'), ah(async (req, res) => res.json(await associationStatus(co(req), validate(Fy, req.params.fy)))));
+  r.post('/gst/association/check', can('gst.returns'), ah(async (req, res) => {
+    const b = validate(MemberChargeCheck, req.body);
+    const d = decideMemberCharge(await settingsOf(co(req)), { maintenancePaise: toPaise(b.amount), months: b.months, date: b.date });
+    res.json({ ...d, monthly: money(d.monthlyPaise), limit: money(d.limitPaise), tax: money(d.taxability === 'TAXABLE' ? taxOn(toPaise(b.amount), d.rate) : 0) });
+  }));
 
   const withoutNet = <T extends { netSurplus: number }>({ netSurplus: _n, ...rest }: T) => rest;
   r.get('/years/:fy', can('reports.view'), ah(async (req, res) => res.json(withoutNet(await yearEnd.previewClose(co(req), validate(Fy, req.params.fy))))));
