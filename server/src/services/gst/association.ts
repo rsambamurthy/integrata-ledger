@@ -29,7 +29,7 @@ export async function associationStatus(companyId: string, fy: string) {
       from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
      where v.company_id = ${companyId} and v.status = 'POSTED' and a.type = 'INCOME'
        and v.date between ${from} and ${to}
-       and not (v.source_product = 'ledger' and v.source_type = 'year_close')`);
+       and not exists (select 1 from year_closes yc where yc.closing_voucher_id = v.id)`);
   const turnover = toPaise((income.rows[0] as { amount: string }).amount);
 
   // Each unit's charges in the year: debits to control accounts of unit parties, by party.
