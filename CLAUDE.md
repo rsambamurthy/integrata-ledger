@@ -92,6 +92,14 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   product's trial balance and party balances against Ledger's, to the paisa). Every step can be re-run; vouchers are
   keyed `<product>:migration:<ref>`. Opening balances typed on account / party records are **listed, not applied**
   (Gold's trial balance leaves them out), so the books compare like for like.
+- **Products that keep their own journal** (Gold after switching over): `services/external.ts`. `PUT
+  /vouchers/external/:ref` sends the whole entry as it now stands (lines by account code and `<product>:bp` reference,
+  the product's number and status); Ledger works out the change — create, post a draft, cancel, change a draft in
+  place, or for a changed **posted** voucher cancel it ("Changed in gold") and enter a new one numbered `<number>-R2`.
+  `POST /vouchers/external/:ref/cancel` when the product deleted the record. `vouchers.external_ref` ties every voucher
+  to its record (migrated ones too); the newest is the live one (`liveVoucherFor`). Unknown accounts / partners →
+  422 `NOT_IN_LEDGER` listing them (`resolveLines`, shared with the migration), so the product sends its masters first.
+  The product's own closed-year and approval rules apply, so the line checks run as for history.
 - A year's closing voucher is whichever `year_closes.closing_voucher_id` names (Ledger's own or an imported one):
   P&L and the association turnover leave it out.
 - Postgres errors: `lib/pg.ts` (`isUniqueViolation`) — Drizzle wraps the driver's error, so never read `e.code`.
