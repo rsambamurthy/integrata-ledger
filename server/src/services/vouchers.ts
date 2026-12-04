@@ -15,6 +15,7 @@ import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { HttpError } from '@integrata/server-kit';
 import { db, schema, type Tx } from '../db/index.js';
 import { audit } from '../lib/audit.js';
+import { isUniqueViolation } from '../lib/pg.js';
 import { financialYear, isDate } from '../lib/fy.js';
 import { fromPaise, toPaise } from '../lib/money.js';
 
@@ -26,7 +27,8 @@ export interface VoucherInput {
   type: VoucherType; date: string; narration: string; lines: LineInput[];
   /** Post at once (products' automatic postings) or keep as a draft (manual entry, approval). */
   post?: boolean;
-  source?: { product: string; type?: string | null; id?: string | null };
+  /** The product record it came from; `tenant` is the product's own workspace (Gold's association id). */
+  source?: { product: string; tenant?: string | null; type?: string | null; id?: string | null };
   idempotencyKey?: string | null;
 }
 
@@ -83,39 +85,46 @@ async function nextNumber(tx: Tx, companyId: string, series: string, type: Vouch
 }
 
 export async function createVoucher(companyId: string, v: VoucherInput, actor?: string | null) {
-  if (!isDate(v.date)) throw new HttpError(400, 'Date must be YYYY-MM-DD', undefined, 'INVALID_DATE');
-  if (!v.narration?.trim()) throw new HttpError(400, 'Give the voucher a narration', undefined, 'NARRATION');
   if (v.idempotencyKey) {
     const seen = await db.query.vouchers.findFirst({ where: and(eq(vouchers.companyId, companyId), eq(vouchers.idempotencyKey, v.idempotencyKey)) });
     if (seen) return { ...(await getVoucher(companyId, seen.id)), replayed: true };
   }
-  const company = await db.query.companies.findFirst({ where: eq(companies.id, companyId) });
-  if (!company) throw new HttpError(404, 'Company not found', undefined, 'NOT_FOUND');
-  const fy = financialYear(v.date, company.fyStartMonth);
-  const id = await db.transaction(async (tx) => {
-    await assertOpenYear(tx, companyId, fy);
-    const { lines } = await checkLines(tx, companyId, v.lines);
-    const number = v.post ? await nextNumber(tx, companyId, seriesFor(company, v.source?.product), v.type, fy) : null;
-    const now = new Date();
-    const [row] = await tx.insert(vouchers).values({
-      companyId, number, type: v.type, financialYear: fy, date: v.date, narration: v.narration.trim(),
-      status: v.post ? 'POSTED' : 'DRAFT', sourceProduct: v.source?.product ?? 'manual', sourceType: v.source?.type ?? null, sourceId: v.source?.id ?? null,
-      idempotencyKey: v.idempotencyKey ?? null, createdBy: actor ?? null, postedBy: v.post ? actor ?? null : null, postedAt: v.post ? now : null,
-    }).returning();
-    await tx.insert(voucherLines).values(lines.map((l, n) => ({
-      voucherId: row.id, lineNo: n + 1, accountId: l.accountId, partyId: l.partyId ?? null, debit: fromPaise(l.debit), credit: fromPaise(l.credit), narration: l.narration ?? null,
-    })));
-    await audit(tx, { companyId, entity: 'voucher', entityId: row.id, action: v.post ? 'CREATE_POSTED' : 'CREATE', actor, after: { ...row, lines: v.lines } });
-    return row.id;
-  }).catch(async (e) => {
+  const id = await db.transaction((tx) => insertVoucher(tx, companyId, v, actor)).catch(async (e) => {
     // Two copies of the same event racing: the unique key let one in; answer with it.
-    if (v.idempotencyKey && String((e as { code?: string }).code) === '23505') {
+    if (v.idempotencyKey && isUniqueViolation(e, 'idempotency')) {
       const seen = await db.query.vouchers.findFirst({ where: and(eq(vouchers.companyId, companyId), eq(vouchers.idempotencyKey, v.idempotencyKey)) });
       if (seen) return seen.id;
     }
     throw e;
   });
   return { ...(await getVoucher(companyId, id)), replayed: false };
+}
+
+/**
+ * The voucher itself, inside a caller's transaction (tax documents save their voucher with the document). Same checks
+ * as `createVoucher`; `number` lets a GST document give its own legal number to the voucher it posts.
+ */
+export async function insertVoucher(tx: Tx, companyId: string, v: VoucherInput & { number?: string }, actor?: string | null) {
+  if (!isDate(v.date)) throw new HttpError(400, 'Date must be YYYY-MM-DD', undefined, 'INVALID_DATE');
+  if (!v.narration?.trim()) throw new HttpError(400, 'Give the voucher a narration', undefined, 'NARRATION');
+  const company = await tx.query.companies.findFirst({ where: eq(companies.id, companyId) });
+  if (!company) throw new HttpError(404, 'Company not found', undefined, 'NOT_FOUND');
+  const fy = financialYear(v.date, company.fyStartMonth);
+  await assertOpenYear(tx, companyId, fy);
+  const { lines } = await checkLines(tx, companyId, v.lines);
+  const number = v.post ? v.number ?? await nextNumber(tx, companyId, seriesFor(company, v.source?.product), v.type, fy) : null;
+  const now = new Date();
+  const [row] = await tx.insert(vouchers).values({
+    companyId, number, type: v.type, financialYear: fy, date: v.date, narration: v.narration.trim(),
+    status: v.post ? 'POSTED' : 'DRAFT', sourceProduct: v.source?.product ?? 'manual', sourceTenant: v.source?.tenant ?? null,
+    sourceType: v.source?.type ?? null, sourceId: v.source?.id ?? null,
+    idempotencyKey: v.idempotencyKey ?? null, createdBy: actor ?? null, postedBy: v.post ? actor ?? null : null, postedAt: v.post ? now : null,
+  }).returning();
+  await tx.insert(voucherLines).values(lines.map((l, n) => ({
+    voucherId: row.id, lineNo: n + 1, accountId: l.accountId, partyId: l.partyId ?? null, debit: fromPaise(l.debit), credit: fromPaise(l.credit), narration: l.narration ?? null,
+  })));
+  await audit(tx, { companyId, entity: 'voucher', entityId: row.id, action: v.post ? 'CREATE_POSTED' : 'CREATE', actor, after: { ...row, lines: v.lines } });
+  return row.id;
 }
 
 /** A draft changed before posting (same checks; the number stays). */

@@ -4,7 +4,13 @@
  */
 type Type = 'ASSET' | 'LIABILITY' | 'INCOME' | 'EXPENSE' | 'EQUITY';
 export interface TemplateAccount { code: string; name: string; type: Type; subType?: string; system?: boolean; control?: string; scheduleIii?: string }
-export interface Template { key: string; kind: 'ASSOCIATION' | 'MSME'; partyTypes: { name: string; side: 'RECEIVABLE' | 'PAYABLE' | 'BOTH' }[]; accounts: TemplateAccount[]; surplusCode: string }
+/** Account codes GST documents post to: output tax on sales, input tax credit on purchases, reverse charge payable. */
+export interface GstCodes {
+  output: { cgst: string; sgst: string; igst: string; cess?: string };
+  input: { cgst: string; sgst: string; igst: string; cess?: string };
+  reverseCharge: { cgst: string; sgst: string; igst: string; cess?: string };
+}
+export interface Template { key: string; kind: 'ASSOCIATION' | 'MSME'; partyTypes: { name: string; side: 'RECEIVABLE' | 'PAYABLE' | 'BOTH' }[]; accounts: TemplateAccount[]; surplusCode: string; gst: GstCodes }
 
 export const TEMPLATES: Record<string, Template> = {
   ASSOCIATION: {
@@ -12,16 +18,30 @@ export const TEMPLATES: Record<string, Template> = {
     kind: 'ASSOCIATION',
     partyTypes: [{ name: 'Banks', side: 'BOTH' }, { name: 'Vendors', side: 'PAYABLE' }, { name: 'Units', side: 'BOTH' }],
     surplusCode: '5004',
+    gst: {
+      output: { cgst: '2005', sgst: '2006', igst: '2007' },
+      input: { cgst: '1006', sgst: '1007', igst: '1008' },
+      reverseCharge: { cgst: '2008', sgst: '2009', igst: '2010' },
+    },
     accounts: [
       { code: '1001', name: 'Cash in Hand', type: 'ASSET', subType: 'Current Asset', system: true },
       { code: '1002', name: 'Bank Account', type: 'ASSET', subType: 'Current Asset', system: true, control: 'Banks' },
       { code: '1003', name: 'Fixed Deposit', type: 'ASSET', subType: 'Current Asset' },
       { code: '1004', name: 'Dues Receivable', type: 'ASSET', subType: 'Current Asset', system: true, control: 'Units' },
       { code: '1005', name: 'Other Receivable', type: 'ASSET', subType: 'Current Asset' },
+      { code: '1006', name: 'Input CGST', type: 'ASSET', subType: 'GST', system: true },
+      { code: '1007', name: 'Input SGST', type: 'ASSET', subType: 'GST', system: true },
+      { code: '1008', name: 'Input IGST', type: 'ASSET', subType: 'GST', system: true },
       { code: '2001', name: 'Advance Deposits', type: 'LIABILITY', subType: 'Current Liability' },
       { code: '2002', name: 'Loans Payable', type: 'LIABILITY', subType: 'Current Liability' },
       { code: '2003', name: 'Other Payables', type: 'LIABILITY', subType: 'Current Liability' },
       { code: '2004', name: 'Accounts Payable', type: 'LIABILITY', subType: 'Current Liability', system: true, control: 'Vendors' },
+      { code: '2005', name: 'Output CGST', type: 'LIABILITY', subType: 'GST', system: true },
+      { code: '2006', name: 'Output SGST', type: 'LIABILITY', subType: 'GST', system: true },
+      { code: '2007', name: 'Output IGST', type: 'LIABILITY', subType: 'GST', system: true },
+      { code: '2008', name: 'CGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true },
+      { code: '2009', name: 'SGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true },
+      { code: '2010', name: 'IGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true },
       { code: '3001', name: 'Maintenance Income', type: 'INCOME', subType: 'Operating Income', system: true },
       { code: '3002', name: 'Other Receipts', type: 'INCOME', subType: 'Other Income', system: true },
       { code: '3003', name: 'Interest Income', type: 'INCOME', subType: 'Other Income' },
@@ -47,6 +67,11 @@ export const TEMPLATES: Record<string, Template> = {
     kind: 'MSME',
     partyTypes: [{ name: 'Banks', side: 'BOTH' }, { name: 'Customers', side: 'RECEIVABLE' }, { name: 'Suppliers', side: 'PAYABLE' }],
     surplusCode: '3002',
+    gst: {
+      output: { cgst: '2301', sgst: '2302', igst: '2303', cess: '2304' },
+      input: { cgst: '1301', sgst: '1302', igst: '1303', cess: '1304' },
+      reverseCharge: { cgst: '2311', sgst: '2312', igst: '2313', cess: '2314' },
+    },
     accounts: [
       { code: '1001', name: 'Cash in Hand', type: 'ASSET', subType: 'Current Asset', system: true, scheduleIii: 'CASH_AND_EQUIVALENTS' },
       { code: '1002', name: 'Bank Accounts', type: 'ASSET', subType: 'Current Asset', system: true, control: 'Banks', scheduleIii: 'CASH_AND_EQUIVALENTS' },
@@ -55,11 +80,17 @@ export const TEMPLATES: Record<string, Template> = {
       { code: '1301', name: 'Input CGST', type: 'ASSET', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_ASSETS' },
       { code: '1302', name: 'Input SGST', type: 'ASSET', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_ASSETS' },
       { code: '1303', name: 'Input IGST', type: 'ASSET', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_ASSETS' },
+      { code: '1304', name: 'Input Cess', type: 'ASSET', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_ASSETS' },
       { code: '1500', name: 'Property, Plant and Equipment', type: 'ASSET', subType: 'Non-current Asset', scheduleIii: 'PPE' },
       { code: '2100', name: 'Trade Payables', type: 'LIABILITY', subType: 'Current Liability', system: true, control: 'Suppliers', scheduleIii: 'TRADE_PAYABLES' },
       { code: '2301', name: 'Output CGST', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
       { code: '2302', name: 'Output SGST', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
       { code: '2303', name: 'Output IGST', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
+      { code: '2304', name: 'Output Cess', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
+      { code: '2311', name: 'CGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
+      { code: '2312', name: 'SGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
+      { code: '2313', name: 'IGST Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
+      { code: '2314', name: 'Cess Payable (Reverse Charge)', type: 'LIABILITY', subType: 'GST', system: true, scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
       { code: '2400', name: 'TDS Payable', type: 'LIABILITY', subType: 'Current Liability', scheduleIii: 'OTHER_CURRENT_LIABILITIES' },
       { code: '3001', name: 'Capital', type: 'EQUITY', subType: 'Capital', system: true, scheduleIii: 'EQUITY_SHARE_CAPITAL' },
       { code: '3002', name: 'Retained Earnings', type: 'EQUITY', subType: 'Reserves', system: true, scheduleIii: 'OTHER_EQUITY' },
