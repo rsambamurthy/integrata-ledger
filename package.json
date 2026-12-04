@@ -16,7 +16,7 @@
     "audit": "integrata-audit"
   },
   "dependencies": {
-    "@integrata/api-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/0929f607f0f5eb7573c1796c90467bf5d2548e84",
+    "@integrata/api-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/97edc57e5a47488ad689741bbcd1d64bc123facf",
     "@integrata/server-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/55db7c43a245cda4728e20e07c87322529e886b5",
     "drizzle-orm": "^0.45.4",
     "express": "^4.22.3",
