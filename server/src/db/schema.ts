@@ -33,6 +33,8 @@ export const companies = pgTable('companies', {
   currency: text('currency').notNull().default('INR'),
   template: text('template').notNull(),
   integrataOrgId: text('integrata_org_id'),
+  /** Number each product's vouchers in its own series (GOLD-RV-2026-27-0001, ERP-RV-…) instead of one shared series. */
+  seriesPerProduct: boolean('series_per_product').notNull().default(false),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -113,7 +115,8 @@ export const vouchers = pgTable('vouchers', {
   id: uuid('id').primaryKey().defaultRandom(),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   /** RV-2025-26-0001: per company, type and financial year (Gold's numbering). */
-  number: text('number').notNull(),
+  /** Given when the voucher is posted (drafts have none), so cancelled drafts leave no gaps. */
+  number: text('number'),
   type: voucherType('type').notNull(),
   financialYear: text('financial_year').notNull(),
   date: date('date').notNull(),
@@ -153,10 +156,12 @@ export const voucherLines = pgTable('voucher_lines', {
 
 export const numberSeries = pgTable('number_series', {
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  /** '' = the company's shared series; a product's prefix (GOLD) when the company numbers per product. */
+  series: text('series').notNull().default(''),
   type: voucherType('type').notNull(),
   financialYear: text('financial_year').notNull(),
   last: integer('last').notNull().default(0),
-}, (t) => [primaryKey({ columns: [t.companyId, t.type, t.financialYear] })]);
+}, (t) => [primaryKey({ columns: [t.companyId, t.series, t.type, t.financialYear] })]);
 
 /** Year-end close (Gold's financial_year_closes) — a closed year takes no new or changed vouchers. */
 export const yearCloses = pgTable('year_closes', {

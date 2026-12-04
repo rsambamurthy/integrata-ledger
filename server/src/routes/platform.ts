@@ -19,6 +19,7 @@ const CompanyBody = z.object({
   pan: z.string().toUpperCase().regex(/^[A-Z]{5}\d{4}[A-Z]$/).nullish(), stateCode: z.string().regex(/^\d{2}$/).nullish(),
   fyStartMonth: z.number().int().min(1).max(12).optional(), integrataOrgId: z.string().max(100).nullish(),
 });
+const CompanySettings = z.object({ seriesPerProduct: z.boolean() });
 const KeyBody = z.object({
   name: z.string().trim().min(2).max(100), product: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/, { error: 'Product like gold, erp, vendorgate' }),
   permissions: z.array(z.string()).optional(),
@@ -35,6 +36,14 @@ export function platformRouter() {
   const r = Router();
   r.use(platformOnly);
   r.post('/companies', ah(async (req, res) => res.status(201).json(await createCompany(validate(CompanyBody, req.body) as Parameters<typeof createCompany>[0], 'platform'))));
+  /** Company settings the platform sets for now (Administration screens later). */
+  r.patch('/companies/:id', ah(async (req, res) => {
+    const c = await getCompany(validate(z.uuid(), req.params.id));
+    const b = validate(CompanySettings, req.body);
+    const [row] = await db.update(schema.companies).set({ ...b, updatedAt: new Date() }).where(eq(schema.companies.id, c.id)).returning();
+    await audit(db, { companyId: c.id, entity: 'company', entityId: c.id, action: 'UPDATE', actor: 'platform', before: { seriesPerProduct: c.seriesPerProduct }, after: b });
+    res.json(row);
+  }));
   r.post('/companies/:id/api-keys', ah(async (req, res) => {
     const c = await getCompany(validate(z.uuid(), req.params.id));
     const b = validate(KeyBody, req.body);

@@ -1,4 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
+import { db, schema } from '../src/db/index.js';
+import { balanceSheet, profitAndLoss, trialBalance } from '../src/services/reports.js';
 import { cancelVoucher, createVoucher, getVoucher, postVoucher, updateDraft } from '../src/services/vouchers.js';
 import { closeYear } from '../src/services/yearEnd.js';
 import { company, cr, dr, party, post } from './helpers.js';
@@ -73,5 +76,39 @@ describe('vouchers', () => {
     await post(c.id, 'RV', '2026-05-10', [dr(c.acc('1001'), '100'), cr(c.acc('3001'), '100')]);
     await closeYear(c.id, '2026-27', { actor: 'test' });
     await fails(post(c.id, 'RV', '2026-06-10', [dr(c.acc('1001'), '1'), cr(c.acc('3001'), '1')]), 'YEAR_CLOSED');
+  });
+});
+
+describe('voucher numbers', () => {
+  it('a draft has no number until it is posted, so cancelled drafts leave no gap', async () => {
+    const c = await company();
+    const lines = [dr(c.acc('1001'), '10'), cr(c.acc('3002'), '10')];
+    const draft = await createVoucher(c.id, { type: 'RV', date: '2026-08-01', narration: 'Draft', lines }, 'test');
+    expect(draft.number).toBeNull();
+    await cancelVoucher(c.id, draft.id, 'Not needed', 'test');
+    const a = await post(c.id, 'RV', '2026-08-02', lines);
+    const d2 = await createVoucher(c.id, { type: 'RV', date: '2026-08-03', narration: 'Draft 2', lines }, 'test');
+    const b = await postVoucher(c.id, d2.id, 'test');
+    expect([a.number, b.number]).toEqual(['RV-2026-27-0001', 'RV-2026-27-0002']);
+  });
+
+  it('numbers each product in its own series when the company asks, and the statements are the same either way', async () => {
+    const shared = await company(), split = await company();
+    await db.update(schema.companies).set({ seriesPerProduct: true }).where(eq(schema.companies.id, split.id));
+    const enter = async (c: Awaited<ReturnType<typeof company>>) => {
+      const gold = (amount: string, date: string) => createVoucher(c.id, { type: 'RV', date, narration: 'Gold receipt', post: true, source: { product: 'gold' }, lines: [dr(c.acc('1001'), amount), cr(c.acc('3001'), amount)] });
+      const erp = (amount: string, date: string) => createVoucher(c.id, { type: 'RV', date, narration: 'ERP receipt', post: true, source: { product: 'erp' }, lines: [dr(c.acc('1001'), amount), cr(c.acc('3002'), amount)] });
+      const own = (amount: string, date: string) => post(c.id, 'PV', date, [dr(c.acc('4008'), amount), cr(c.acc('1001'), amount)]);
+      return [await gold('3000', '2026-04-05'), await erp('1500', '2026-04-06'), await gold('2000', '2026-05-01'), await own('700', '2026-05-02')].map((v) => v.number);
+    };
+    expect(await enter(shared)).toEqual(['RV-2026-27-0001', 'RV-2026-27-0002', 'RV-2026-27-0003', 'PV-2026-27-0001']);
+    expect(await enter(split)).toEqual(['GOLD-RV-2026-27-0001', 'ERP-RV-2026-27-0001', 'GOLD-RV-2026-27-0002', 'PV-2026-27-0001']);
+
+    const strip = <T extends object>(r: T) => JSON.parse(JSON.stringify(r, (k, v) => (k === 'accountId' ? undefined : v)));
+    for (const [run, args] of [[trialBalance, ['2027-03-31']], [balanceSheet, ['2027-03-31']], [profitAndLoss, ['2026-04-01', '2027-03-31']]] as const) {
+      const a = await (run as (id: string, ...x: string[]) => Promise<object>)(shared.id, ...args);
+      const b = await (run as (id: string, ...x: string[]) => Promise<object>)(split.id, ...args);
+      expect(strip(b)).toEqual(strip(a));
+    }
   });
 });

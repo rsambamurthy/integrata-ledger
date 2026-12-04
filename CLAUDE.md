@@ -36,7 +36,10 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   over unchanged; surplus to 5004 General Fund) and MSME_TRADING (GST input / output, Schedule III heads).
 - **Vouchers are the only way into the books:** `createVoucher` in `services/vouchers.ts` (balanced to the paisa,
   own accounts and parties, no group / inactive accounts, control account ⇔ a party of its type, open year,
-  idempotency key per company). Numbers `RV-2026-27-0001` per company, type and year (`number_series`). Posted vouchers
+  idempotency key per company). Numbers `RV-2026-27-0001` per company, series, type and year (`number_series`), given
+  on **posting** (drafts have none, so no gaps). `companies.series_per_product` numbers each product in its own series
+  (`GOLD-RV-2026-27-0001`; `seriesFor`); Ledger's own entries stay shared. Numbers are labels — no report reads them
+  (a test checks the statements are identical either way). GST invoice series per GSTIN come with the GST PR. Posted vouchers
   are never edited — cancel with a reason. A product's entry carries `source_product / source_type / source_id`, and
   `cancelBySource` undoes it. Never write to `vouchers` or `voucher_lines` anywhere else.
 - Parties (Business Partners): `services/companies.ts`. GSTIN lives on each **address** (one party, several GSTINs),
@@ -53,7 +56,7 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   `Idempotency-Key` on writes through the API kit's `sqlStore` (table `api_idempotency`, swept nightly by the job
   `api.idempotencySweep`), and also stored on the voucher (`<product>:<key>`) so a replay after 24 h still posts once.
   Input schemas are named exports and describe the API at `/api/v1/openapi.json` (`ROUTES`).
-- Platform API `/api/platform` (`routes/platform.ts`): create a company, issue and revoke API keys.
+- Platform API `/api/platform` (`routes/platform.ts`): create a company, set `seriesPerProduct`, issue and revoke API keys.
 - App and start-up: `app.ts` (the kit's security headers, `no-store`, `/api/health` with a database check, error
   handler), `main.ts` (migrations, pg-boss jobs, listen). Deploy: `Dockerfile`, `railway.json`.
 

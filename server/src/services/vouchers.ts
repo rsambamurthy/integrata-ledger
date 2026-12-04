@@ -6,7 +6,10 @@
  * - a control account's line names a party of its type (the sub-ledger), and only control accounts take parties;
  * - the date is not in a closed financial year;
  * - one `idempotencyKey` per company: the same event never posts twice (the first voucher is answered again).
- * Numbers follow Gold's scheme, per company, type and financial year: RV-2026-27-0001.
+ * Numbers follow Gold's scheme, per company, type and financial year: RV-2026-27-0001. A voucher is numbered when it
+ * is posted (drafts have no number), so a cancelled draft leaves no gap. A company may number each product's vouchers
+ * in its own series (`series_per_product`: GOLD-RV-2026-27-0001, ERP-RV-…); entries made in Ledger itself stay in the
+ * shared series. Numbers are labels only: no report reads them.
  */
 import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { HttpError } from '@integrata/server-kit';
@@ -66,11 +69,17 @@ async function checkLines(tx: Tx, companyId: string, lines: LineInput[]) {
   return { lines: cooked, total: dr };
 }
 
-async function nextNumber(tx: Tx, companyId: string, type: VoucherType, fy: string) {
-  const r = await tx.insert(numberSeries).values({ companyId, type, financialYear: fy, last: 1 })
-    .onConflictDoUpdate({ target: [numberSeries.companyId, numberSeries.type, numberSeries.financialYear], set: { last: sql`${numberSeries.last} + 1` } })
+/** The series a product's voucher is numbered in: '' (shared) unless the company numbers per product. */
+export function seriesFor(company: { seriesPerProduct: boolean }, product: string | null | undefined) {
+  if (!company.seriesPerProduct || !product || product === 'manual' || product === 'ledger') return '';
+  return product.toUpperCase();
+}
+
+async function nextNumber(tx: Tx, companyId: string, series: string, type: VoucherType, fy: string) {
+  const r = await tx.insert(numberSeries).values({ companyId, series, type, financialYear: fy, last: 1 })
+    .onConflictDoUpdate({ target: [numberSeries.companyId, numberSeries.series, numberSeries.type, numberSeries.financialYear], set: { last: sql`${numberSeries.last} + 1` } })
     .returning({ last: numberSeries.last });
-  return `${type}-${fy}-${String(r[0].last).padStart(4, '0')}`;
+  return `${series ? `${series}-` : ''}${type}-${fy}-${String(r[0].last).padStart(4, '0')}`;
 }
 
 export async function createVoucher(companyId: string, v: VoucherInput, actor?: string | null) {
@@ -86,7 +95,7 @@ export async function createVoucher(companyId: string, v: VoucherInput, actor?: 
   const id = await db.transaction(async (tx) => {
     await assertOpenYear(tx, companyId, fy);
     const { lines } = await checkLines(tx, companyId, v.lines);
-    const number = await nextNumber(tx, companyId, v.type, fy);
+    const number = v.post ? await nextNumber(tx, companyId, seriesFor(company, v.source?.product), v.type, fy) : null;
     const now = new Date();
     const [row] = await tx.insert(vouchers).values({
       companyId, number, type: v.type, financialYear: fy, date: v.date, narration: v.narration.trim(),
@@ -118,10 +127,9 @@ export async function updateDraft(companyId: string, id: string, v: Omit<Voucher
     if (before.status !== 'DRAFT') throw bad('Only a draft can be changed; cancel a posted voucher and enter it again', 'NOT_DRAFT');
     const company = (await tx.query.companies.findFirst({ where: eq(companies.id, companyId) }))!;
     const fy = financialYear(v.date, company.fyStartMonth);
-    if (fy !== before.financialYear) throw bad(`A draft numbered in ${before.financialYear} cannot move to ${fy}`, 'YEAR_CHANGE');
     await assertOpenYear(tx, companyId, fy);
     const { lines } = await checkLines(tx, companyId, v.lines);
-    await tx.update(vouchers).set({ date: v.date, narration: v.narration.trim(), updatedAt: new Date() }).where(eq(vouchers.id, id));
+    await tx.update(vouchers).set({ date: v.date, financialYear: fy, narration: v.narration.trim(), updatedAt: new Date() }).where(eq(vouchers.id, id));
     await tx.delete(voucherLines).where(eq(voucherLines.voucherId, id));
     await tx.insert(voucherLines).values(lines.map((l, n) => ({ voucherId: id, lineNo: n + 1, accountId: l.accountId, partyId: l.partyId ?? null, debit: fromPaise(l.debit), credit: fromPaise(l.credit), narration: l.narration ?? null })));
     await audit(tx, { companyId, entity: 'voucher', entityId: id, action: 'UPDATE', actor, before, after: v });
@@ -133,10 +141,12 @@ export async function postVoucher(companyId: string, id: string, actor?: string 
   await db.transaction(async (tx) => {
     const v = await tx.query.vouchers.findFirst({ where: and(eq(vouchers.id, id), eq(vouchers.companyId, companyId)) });
     if (!v) throw new HttpError(404, 'Voucher not found', undefined, 'NOT_FOUND');
-    if (v.status !== 'DRAFT') throw bad(`Voucher ${v.number} is ${v.status.toLowerCase()}, not a draft`, 'NOT_DRAFT');
+    if (v.status !== 'DRAFT') throw bad(`Voucher ${v.number ?? ''} is ${v.status.toLowerCase()}, not a draft`, 'NOT_DRAFT');
     await assertOpenYear(tx, companyId, v.financialYear);
-    await tx.update(vouchers).set({ status: 'POSTED', postedBy: actor ?? null, postedAt: new Date(), updatedAt: new Date() }).where(eq(vouchers.id, id));
-    await audit(tx, { companyId, entity: 'voucher', entityId: id, action: 'POST', actor, before: { status: v.status }, after: { status: 'POSTED' } });
+    const company = (await tx.query.companies.findFirst({ where: eq(companies.id, companyId) }))!;
+    const number = await nextNumber(tx, companyId, seriesFor(company, v.sourceProduct), v.type, v.financialYear);
+    await tx.update(vouchers).set({ number, status: 'POSTED', postedBy: actor ?? null, postedAt: new Date(), updatedAt: new Date() }).where(eq(vouchers.id, id));
+    await audit(tx, { companyId, entity: 'voucher', entityId: id, action: 'POST', actor, before: { status: v.status }, after: { status: 'POSTED', number } });
   });
   return getVoucher(companyId, id);
 }
@@ -147,7 +157,7 @@ export async function cancelVoucher(companyId: string, id: string, reason: strin
   await db.transaction(async (tx) => {
     const v = await tx.query.vouchers.findFirst({ where: and(eq(vouchers.id, id), eq(vouchers.companyId, companyId)) });
     if (!v) throw new HttpError(404, 'Voucher not found', undefined, 'NOT_FOUND');
-    if (v.status === 'CANCELLED') throw bad(`Voucher ${v.number} is already cancelled`, 'ALREADY_CANCELLED');
+    if (v.status === 'CANCELLED') throw bad(`Voucher ${v.number ?? '(draft)'} is already cancelled`, 'ALREADY_CANCELLED');
     await assertOpenYear(tx, companyId, v.financialYear);
     await tx.update(vouchers).set({ status: 'CANCELLED', cancelledBy: actor ?? null, cancelledAt: new Date(), cancelReason: reason.trim(), updatedAt: new Date() }).where(eq(vouchers.id, id));
     await audit(tx, { companyId, entity: 'voucher', entityId: id, action: 'CANCEL', actor, before: { status: v.status }, after: { status: 'CANCELLED', reason } });

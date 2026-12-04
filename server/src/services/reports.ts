@@ -63,7 +63,7 @@ export async function ledger(companyId: string, q: { accountId: string; partyId?
   }).from(voucherLines).innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId)).leftJoin(parties, eq(parties.id, voucherLines.partyId))
     .where(and(eq(vouchers.companyId, companyId), eq(vouchers.status, 'POSTED'), eq(voucherLines.accountId, a.id),
       sql`${vouchers.date} between ${q.from} and ${q.to}`, q.partyId ? eq(voucherLines.partyId, q.partyId) : undefined))
-    .orderBy(asc(vouchers.date), asc(vouchers.number), asc(voucherLines.lineNo));
+    .orderBy(asc(vouchers.date), asc(vouchers.postedAt), asc(vouchers.number), asc(voucherLines.lineNo));
   const rows = lines.map((l) => {
     running += toPaise(l.debit) - toPaise(l.credit);
     return { ...l, narration: l.lineNarration ?? l.narration, debit: money(toPaise(l.debit)), credit: money(toPaise(l.credit)), balance: { ...money(Math.abs(running)), side: running >= 0 ? 'DR' : 'CR' } };
@@ -118,7 +118,7 @@ export async function dayBook(companyId: string, from: string, to: string) {
   }).from(voucherLines).innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId)).innerJoin(accounts, eq(accounts.id, voucherLines.accountId))
     .leftJoin(parties, eq(parties.id, voucherLines.partyId))
     .where(and(eq(vouchers.companyId, companyId), eq(vouchers.status, 'POSTED'), sql`${vouchers.date} between ${from} and ${to}`))
-    .orderBy(asc(vouchers.date), asc(vouchers.number), asc(voucherLines.lineNo));
+    .orderBy(asc(vouchers.date), asc(vouchers.postedAt), asc(vouchers.number), asc(voucherLines.lineNo));
   return { from, to, rows: rows.map((r) => ({ ...r, debit: money(toPaise(r.debit)), credit: money(toPaise(r.credit)) })) };
 }
 
