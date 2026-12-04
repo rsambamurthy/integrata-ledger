@@ -136,6 +136,12 @@ export const vouchers = pgTable('vouchers', {
   sourceId: text('source_id'),
   /** One event never posts twice. */
   idempotencyKey: text('idempotency_key'),
+  /**
+   * The product's own record this voucher mirrors (Gold's journal entry id), kept in step by
+   * `PUT /vouchers/external/:ref`. A changed posted entry is cancelled and replaced, so several vouchers may carry
+   * the same reference; the newest is the live one.
+   */
+  externalRef: text('external_ref'),
   createdBy: text('created_by'),
   postedBy: text('posted_by'),
   postedAt: ts('posted_at'),
@@ -149,6 +155,7 @@ export const vouchers = pgTable('vouchers', {
   uniqueIndex('vouchers_company_idempotency').on(t.companyId, t.idempotencyKey).where(sql`idempotency_key IS NOT NULL`),
   index('vouchers_company_date').on(t.companyId, t.date),
   index('vouchers_source').on(t.companyId, t.sourceProduct, t.sourceType, t.sourceId),
+  index('vouchers_external').on(t.companyId, t.sourceProduct, t.externalRef),
 ]);
 
 export const voucherLines = pgTable('voucher_lines', {

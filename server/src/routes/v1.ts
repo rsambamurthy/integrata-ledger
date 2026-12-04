@@ -23,6 +23,8 @@ import { taxOn } from '../lib/gst.js';
 import { money, toPaise } from '../lib/money.js';
 import { audit } from '../lib/audit.js';
 import * as migration from '../services/migration.js';
+import * as external from '../services/external.js';
+import { ExternalRef, ExternalVoucher } from '../services/external.js';
 import { MigrationAccounts, MigrationCompare, MigrationParties, MigrationVouchers, MigrationYears } from '../services/migration.js';
 
 export interface ApiPrincipal { keyId: string; companyId: string; product: string; productTenant: string | null; permissions: Set<Permission> }
@@ -87,6 +89,8 @@ export const ROUTES: ApiRoute[] = [
   { method: 'patch', path: '/vouchers/:id', summary: 'Change a draft', tags: ['Vouchers'], body: DraftBody, idempotent: true },
   { method: 'post', path: '/vouchers/:id/post', summary: 'Post a draft', tags: ['Vouchers'], idempotent: true },
   { method: 'post', path: '/vouchers/:id/cancel', summary: 'Cancel a voucher (kept, no longer counted)', tags: ['Vouchers'], body: CancelBody, idempotent: true },
+  { method: 'put', path: '/vouchers/external/:ref', summary: 'Keep the voucher for one of your records in step with it (created, posted, cancelled, or replaced when a posted entry changed)', tags: ['Vouchers'], body: ExternalVoucher },
+  { method: 'post', path: '/vouchers/external/:ref/cancel', summary: 'You deleted the record: cancel its voucher', tags: ['Vouchers'], body: CancelBody },
   { method: 'post', path: '/vouchers/cancel-by-source', summary: 'Cancel what one of your records posted', tags: ['Vouchers'], body: CancelBySourceBody, idempotent: true },
   { method: 'get', path: '/reports/trial-balance', summary: 'Trial balance', tags: ['Reports'], query: AsOf },
   { method: 'get', path: '/reports/ledger', summary: 'Ledger of an account (or one party in it)', tags: ['Reports'], query: LedgerQuery },
@@ -176,6 +180,10 @@ export function v1Router() {
   }));
   r.get('/vouchers/:id', can('vouchers.view'), ah(async (req, res) => res.json(await vouchers.getVoucher(co(req), validate(Id, req.params.id)))));
   r.patch('/vouchers/:id', can('vouchers.post'), ah(async (req, res) => res.json(await vouchers.updateDraft(co(req), validate(Id, req.params.id), validate(DraftBody, req.body), actor(req)))));
+  r.put('/vouchers/external/:ref', can('vouchers.post'), can('vouchers.cancel'), ah(async (req, res) =>
+    res.json(await external.syncExternal(co(req), req.api!.product, validate(ExternalRef, req.params.ref), validate(ExternalVoucher, req.body), actor(req), req.api!.productTenant))));
+  r.post('/vouchers/external/:ref/cancel', can('vouchers.cancel'), ah(async (req, res) =>
+    res.json(await external.cancelExternal(co(req), req.api!.product, validate(ExternalRef, req.params.ref), validate(CancelBody, req.body).reason, actor(req)))));
   r.post('/vouchers/cancel-by-source', can('vouchers.cancel'), ah(async (req, res) => {
     const b = validate(CancelBySourceBody, req.body);
     res.json({ items: await vouchers.cancelBySource(co(req), { product: req.api!.product, type: b.type, id: b.id }, b.reason, actor(req)) });
