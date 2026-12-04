@@ -112,3 +112,20 @@ describe('voucher numbers', () => {
     }
   });
 });
+
+describe('business partners on income and expense heads (tags for analysis)', () => {
+  it('any partner may tag an expense head that takes one; a receivable stays strict', async () => {
+    const c = await company();
+    const { db, schema } = await import('../src/db/index.js');
+    const { eq } = await import('drizzle-orm');
+    await db.update(schema.accounts).set({ partyTypeId: c.type('Units') }).where(eq(schema.accounts.id, c.acc('4006')));
+    const lift = await party(c.id, 'SUPPLIER', 'Cooper Elevators', c.type('Vendors'));
+    const flat = await party(c.id, 'UNIT', 'A-101', c.type('Units'));
+    const ok = await post(c.id, 'PV', '2026-07-01', [dr(c.acc('4006'), '800', lift.id), cr(c.acc('1001'), '800')]);
+    expect(ok.status).toBe('POSTED');
+    await fails(post(c.id, 'PV', '2026-07-02', [dr(c.acc('4006'), '800'), cr(c.acc('1001'), '800')]), 'INVALID_VOUCHER');
+    await fails(post(c.id, 'JV', '2026-07-03', [dr(c.acc('1004'), '500', lift.id), cr(c.acc('3001'), '500')]), 'INVALID_VOUCHER');
+    const fine = await post(c.id, 'JV', '2026-07-03', [dr(c.acc('1004'), '500', flat.id), cr(c.acc('3001'), '500')]);
+    expect(fine.status).toBe('POSTED');
+  });
+});
