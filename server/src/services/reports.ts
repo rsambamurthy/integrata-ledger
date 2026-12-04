@@ -110,6 +110,22 @@ export async function balanceSheet(companyId: string, asOf: string) {
   };
 }
 
+/**
+ * Total debits and credits posted to each account in a period (either end open), by account code — the figures a
+ * product that draws its own statements needs (SmartAppt Gold's trial balance, income and expenditure, balance
+ * sheet). Vouchers only, like those statements: opening balances typed on records and nothing else.
+ */
+export async function accountTotals(companyId: string, from: string | null, to: string) {
+  const r = await db.execute(sql`
+    select a.code, coalesce(sum(l.debit), 0)::text as debit, coalesce(sum(l.credit), 0)::text as credit
+    from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
+    where v.company_id = ${companyId} and v.status = 'POSTED' ${from ? sql`and v.date >= ${from}` : sql``} and v.date <= ${to}
+    group by a.code order by a.code`);
+  const rows = (r.rows as { code: string; debit: string; credit: string }[])
+    .map((x) => ({ code: x.code, debit: money(toPaise(x.debit)), credit: money(toPaise(x.credit)) }));
+  return { from, to, rows };
+}
+
 /** Every posted voucher in a period with its lines, in date order. */
 export async function dayBook(companyId: string, from: string, to: string) {
   const rows = await db.select({

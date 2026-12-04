@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { cancelExternal, syncExternal } from '../src/services/external.js';
 import { importAccounts, importParties, importVouchers, importYears } from '../src/services/migration.js';
-import { profitAndLoss, trialBalance } from '../src/services/reports.js';
+import { accountTotals, profitAndLoss, trialBalance } from '../src/services/reports.js';
 import { db, schema } from '../src/db/index.js';
 import { and, eq } from 'drizzle-orm';
 import { company } from './helpers.js';
@@ -93,6 +93,21 @@ describe('vouchers kept in step with a product record', () => {
     expect(pl.surplus.amount).toBe('1000.00');
   });
 
+  it('gives each account\'s posted debits and credits for a period, by code (drafts, cancelled and later ones left out)', async () => {
+    const c = await connected();
+    await syncExternal(c.id, 'gold', 't-1', receipt({ number: 'RV-1' }), 'gold');
+    await syncExternal(c.id, 'gold', 't-2', receipt({ number: 'RV-2', status: 'DRAFT' }), 'gold');
+    await syncExternal(c.id, 'gold', 't-3', receipt({ number: 'RV-3', status: 'CANCELLED' }), 'gold');
+    await syncExternal(c.id, 'gold', 't-4', receipt({ number: 'RV-4', date: '2027-04-02' }), 'gold');
+    await syncExternal(c.id, 'gold', 't-5', receipt({ number: 'RV-5', date: '2026-03-31' }), 'gold');
+    const t = await accountTotals(c.id, '2026-04-01', '2027-03-31');
+    expect(t.rows).toEqual([
+      { code: '1001', debit: { amount: '3000.00', currency: 'INR' }, credit: { amount: '0.00', currency: 'INR' } },
+      { code: '1004', debit: { amount: '0.00', currency: 'INR' }, credit: { amount: '3000.00', currency: 'INR' } },
+    ]);
+    expect((await accountTotals(c.id, null, '2027-03-31')).rows[0].debit.amount).toBe('6000.00');
+  });
+
   it('is on the public API for product keys', async () => {
     const app = createApp();
     const PLATFORM = { authorization: 'Bearer test-platform-token-0123456789abcdef0123' };
@@ -107,5 +122,8 @@ describe('vouchers kept in step with a product record', () => {
     const missing = await request(app).put('/api/v1/vouchers/external/je-11').set(gold).send(receipt({ lines: [L('1009', '10'), L('1001', undefined, '10')] }));
     expect(missing.status).toBe(422);
     expect(missing.body.code).toBe('NOT_IN_LEDGER');
+    const totals = await request(app).get('/api/v1/reports/account-totals?from=2026-04-01&to=2027-03-31').set(gold);
+    expect(totals.status).toBe(200);
+    expect(totals.body.rows).toEqual([]);
   });
 });
