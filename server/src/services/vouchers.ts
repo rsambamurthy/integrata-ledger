@@ -64,8 +64,12 @@ export async function checkLines(tx: Tx, companyId: string, lines: LineInput[], 
     if (!a.isActive && !opts.history) problems.push({ path: `lines.${l.i}.accountId`, message: `${a.code} ${a.name} is inactive` });
     const p = l.partyId ? pts.find((x) => x.id === l.partyId) : null;
     if (l.partyId && !p) problems.push({ path: `lines.${l.i}.partyId`, message: 'Party not found in this company' });
-    if (a.partyTypeId && !l.partyId) problems.push({ path: `lines.${l.i}.partyId`, message: `${a.code} ${a.name} is a control account: name the party` });
-    if (a.partyTypeId && p && p.partyTypeId !== a.partyTypeId) problems.push({ path: `lines.${l.i}.partyId`, message: `${p.name} is not the kind of party ${a.name} takes` });
+    // Balance-sheet control accounts (dues, vendors' dues, banks) are sub-ledgers: a party of their own type, always.
+    // On income and expense heads a party type means "tag each line with a business partner" for analysis (spend
+    // per vendor): any partner is allowed, and history from before the head was tagged may have none.
+    const analysis = a.type === 'INCOME' || a.type === 'EXPENSE';
+    if (a.partyTypeId && !l.partyId && !(analysis && opts.history)) problems.push({ path: `lines.${l.i}.partyId`, message: `${a.code} ${a.name} ${analysis ? 'is tagged by business partner' : 'is a control account'}: name the party` });
+    if (a.partyTypeId && !analysis && p && p.partyTypeId !== a.partyTypeId) problems.push({ path: `lines.${l.i}.partyId`, message: `${p.name} is not the kind of party ${a.name} takes` });
     if (!a.partyTypeId && l.partyId) problems.push({ path: `lines.${l.i}.partyId`, message: `${a.code} ${a.name} is not a control account and takes no party` });
   }
   const dr = cooked.reduce((s, l) => s + l.debit, 0), cr = cooked.reduce((s, l) => s + l.credit, 0);

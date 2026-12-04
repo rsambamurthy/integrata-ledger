@@ -123,3 +123,16 @@ describe('migration from Gold', () => {
     expect(off.partyDiffs).toEqual([expect.objectContaining({ ref: 'bp-lift', difference: { amount: '100.00', currency: 'INR' } })]);
   });
 });
+
+describe('migration: expense heads tagged by vendor (Park Avenue)', () => {
+  it('brings in lines tagged with any partner, and older lines with none', async () => {
+    const c = await company('ASSOCIATION');
+    await importAccounts(c.id, { accounts: [...ACCOUNTS.accounts, { code: '4005', name: 'Repairs & Maintenance', type: 'EXPENSE' as const, partyType: { name: 'Repairs vendors', side: 'PAYABLE' as const } }] }, 'test');
+    await importParties(c.id, 'gold', PARTIES, 'test');
+    const r = await importVouchers(c.id, 'gold', { vouchers: [
+      { ref: 'pv-4', number: 'PV-2026-27-0004', type: 'PV', date: '2026-05-01', status: 'POSTED', lines: [L('4005', '1200', undefined, 'bp-lift'), L('1001', undefined, '1200')] },
+      { ref: 'pv-5', number: 'PV-2026-27-0005', type: 'PV', date: '2026-05-02', status: 'POSTED', lines: [L('4005', '300'), L('1001', undefined, '300')] },
+    ] }, 'test');
+    expect(r).toMatchObject({ imported: 2, problems: [] });
+  });
+});
