@@ -11,7 +11,11 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(securityHeaders({ https: env.production }));
-  app.get('/api/health', healthHandler({ check: () => pool.query('select 1') }));
+  // Railway gives the deployed commit; the Dockerfile's APP_VERSION is used when it is set.
+  const version = process.env.APP_VERSION && process.env.APP_VERSION !== 'dev' ? process.env.APP_VERSION : process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7) ?? 'dev';
+  app.get('/api/health', healthHandler({ check: () => pool.query('select 1'), version }));
+  // The home address says what this is until the screens arrive (release 1, screens PR).
+  app.get('/', (_req, res) => res.type('html').send(HOME(version)));
   // Bearer keys, no cookies: the CSRF guard is not needed on these APIs.
   app.use('/api', noStore, express.json({ limit: '2mb' }));
   app.use('/api/v1', v1Router());
@@ -20,3 +24,14 @@ export function createApp() {
   app.use(errorHandler());
   return app;
 }
+
+const HOME = (version: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Integrata Ledger</title><style>body{font:15px/1.6 Inter,system-ui,sans-serif;margin:0;color:#0f172a;background:#f8fafc}
+header{background:#312e81;color:#fff;padding:20px 32px;font-size:20px;font-weight:600}main{max-width:720px;padding:24px 32px}
+a{color:#312e81}code{background:#eef2ff;padding:1px 6px;border-radius:4px}</style></head><body>
+<header>Integrata Ledger</header><main>
+<p>Double-entry books for Integrata products and Indian MSMEs and associations. The screens are on their way; today Ledger
+is used through its API by SmartAppt Gold and other Integrata products.</p>
+<ul><li>Service status: <a href="/api/health">/api/health</a></li>
+<li>API description (OpenAPI): <a href="/api/v1/openapi.json">/api/v1/openapi.json</a></li></ul>
+<p>Version <code>${version}</code> · Integratatech.ai Pvt Ltd</p></main></body></html>`;
