@@ -179,3 +179,12 @@ describe('migration over the API', () => {
     expect(fin.body.series).toEqual([{ type: 'PV', fy: '2025-26', last: 3 }]);
   });
 });
+
+describe('home address', () => {
+  it('says what this is instead of "Cannot GET /"', async () => {
+    const r = await request(app).get('/');
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('Integrata Ledger');
+    expect(r.text).toContain('/api/v1/openapi.json');
+  });
+});
