@@ -22,6 +22,13 @@
       "when": 1796380977701,
       "tag": "0002_gst",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796400982760,
+      "tag": "0003_party_mode",
+      "breakpoints": true
     }
   ]
 }

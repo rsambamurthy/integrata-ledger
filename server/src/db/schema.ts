@@ -10,6 +10,9 @@ import {
 
 export const accountType = pgEnum('account_type', ['ASSET', 'LIABILITY', 'INCOME', 'EXPENSE', 'EQUITY']);
 export const balanceSide = pgEnum('balance_side', ['DEBIT', 'CREDIT']);
+/** How an account with a party type uses it: a CONTROL account is a sub-ledger (a party of its type on every line); a TAG
+ *  head names a business partner for analysis (any partner; needed on new lines, history may have none). */
+export const partyMode = pgEnum('party_mode', ['CONTROL', 'TAG']);
 export const partySide = pgEnum('party_side', ['RECEIVABLE', 'PAYABLE', 'BOTH']);
 export const partyKind = pgEnum('party_kind', ['CUSTOMER', 'SUPPLIER', 'BANK', 'UNIT', 'OTHER']);
 /** Gold's seven voucher types; sales and purchase invoices (SI, PI) arrive with the ERP's invoices. */
@@ -61,6 +64,7 @@ export const accounts = pgTable('accounts', {
   isGroup: boolean('is_group').notNull().default(false),
   /** A control account needs a party of this type on every line (the sub-ledger). */
   partyTypeId: uuid('party_type_id').references(() => partyTypes.id),
+  partyMode: partyMode('party_mode').notNull().default('CONTROL'),
   openingBalance: money('opening_balance'),
   openingSide: balanceSide('opening_side'),
   openingDate: date('opening_date'),

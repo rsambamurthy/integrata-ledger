@@ -50,7 +50,7 @@ export const listAccounts = (companyId: string) =>
 
 export interface AccountInput {
   code: string; name: string; type: 'ASSET' | 'LIABILITY' | 'INCOME' | 'EXPENSE' | 'EQUITY'; subType?: string | null; parentId?: string | null;
-  isGroup?: boolean; partyTypeId?: string | null; openingBalance?: string | null; openingSide?: 'DEBIT' | 'CREDIT' | null; openingDate?: string | null;
+  isGroup?: boolean; partyTypeId?: string | null; partyMode?: 'CONTROL' | 'TAG'; openingBalance?: string | null; openingSide?: 'DEBIT' | 'CREDIT' | null; openingDate?: string | null;
   scheduleIii?: string | null;
 }
 

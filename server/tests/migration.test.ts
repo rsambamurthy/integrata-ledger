@@ -136,3 +136,19 @@ describe('migration: expense heads tagged by vendor (Park Avenue)', () => {
     expect(r).toMatchObject({ imported: 2, problems: [] });
   });
 });
+
+describe('migration: an asset head tagged by supplier (Park Avenue\'s Water Motor)', () => {
+  it('a TAG head takes any partner; control accounts stay strict', async () => {
+    const c = await company('ASSOCIATION');
+    await importAccounts(c.id, { accounts: [...ACCOUNTS.accounts,
+      { code: '1006', name: 'Water Motor', type: 'ASSET' as const, partyType: { name: 'Vendors', side: 'PAYABLE' as const }, partyMode: 'TAG' as const },
+      { code: '4005', name: 'Repairs & Maintenance', type: 'EXPENSE' as const, partyType: { name: 'Vendors', side: 'PAYABLE' as const } }] }, 'test');
+    await importParties(c.id, 'gold', PARTIES, 'test');
+    const r = await importVouchers(c.id, 'gold', { vouchers: [
+      { ref: 'cv-6', number: 'CV-2026-27-0006', type: 'CV', date: '2026-05-03', status: 'POSTED', lines: [L('1006', '11330', undefined, 'bp-a101'), L('4005', '1500', undefined, 'bp-a101'), L('1001', undefined, '12830')] },
+      { ref: 'jv-x', number: 'JV-2026-27-0009', type: 'JV', date: '2026-05-04', status: 'POSTED', lines: [L('2004', '100', undefined, 'bp-a101'), L('1001', undefined, '100')] },
+    ] }, 'test');
+    expect(r.imported).toBe(1);
+    expect(r.problems).toEqual([expect.objectContaining({ ref: 'jv-x', message: expect.stringMatching(/not the kind of party Accounts Payable takes/) })]);
+  });
+});
