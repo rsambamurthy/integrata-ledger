@@ -1,0 +1,36 @@
+/** Ledger's permission catalogue (the server kit's definePermissions, as in VendorGate and Gold). */
+import { definePermissions } from '@integrata/server-kit';
+
+export const permissions = definePermissions({
+  groups: [
+    { name: 'Vouchers', items: [
+      { code: 'vouchers.view', label: 'See vouchers' },
+      { code: 'vouchers.post', label: 'Enter and post vouchers', requires: ['vouchers.view'] },
+      { code: 'vouchers.cancel', label: 'Cancel posted vouchers', requires: ['vouchers.view'] },
+    ] },
+    { name: 'Masters', items: [
+      { code: 'accounts.manage', label: 'Chart of accounts', requires: ['reports.view'] },
+      { code: 'parties.manage', label: 'Customers, suppliers, banks and units', requires: ['reports.view'] },
+    ] },
+    { name: 'Reports', items: [
+      { code: 'reports.view', label: 'Ledgers, trial balance and financial statements' },
+    ] },
+    { name: 'Year end', items: [
+      { code: 'periods.close', label: 'Close and reopen financial years', requires: ['reports.view'] },
+    ] },
+    { name: 'Administration', items: [
+      { code: 'integrations.manage', label: 'Products that post here, API keys' },
+      { code: 'users.manage', label: 'Users and roles' },
+      { code: 'audit.view', label: 'Audit trail' },
+    ] },
+  ],
+  roles: [
+    { key: 'ADMIN', name: 'Administrator', permissions: 'all', locked: true },
+    { key: 'ACCOUNTANT', name: 'Accountant', description: 'Enters and posts vouchers', permissions: ['vouchers.post', 'vouchers.cancel', 'accounts.manage', 'parties.manage', 'reports.view'] },
+    { key: 'APPROVER', name: 'Approver', description: "Posts others' drafts", permissions: ['vouchers.post', 'reports.view'] },
+    { key: 'AUDITOR', name: 'Auditor', description: 'Read-only, with the audit trail', permissions: ['vouchers.view', 'reports.view', 'audit.view'] },
+  ],
+});
+export type Permission = (typeof permissions.codes)[number];
+/** What a product posting with an API key gets by default. */
+export const PRODUCT_KEY_PERMISSIONS: Permission[] = ['vouchers.post', 'vouchers.cancel', 'parties.manage', 'reports.view'];

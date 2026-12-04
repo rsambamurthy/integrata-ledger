@@ -1,0 +1,37 @@
+{
+  "name": "@integrata/ledger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Integrata Ledger: double-entry books for associations, MSMEs and the customers of Integrata products",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "tsx watch server/src/main.ts",
+    "build": "tsc -p server/tsconfig.json",
+    "start": "node server/dist/main.js",
+    "typecheck": "tsc --noEmit -p server/tsconfig.json",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "audit": "integrata-audit"
+  },
+  "dependencies": {
+    "@integrata/api-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/0929f607f0f5eb7573c1796c90467bf5d2548e84",
+    "@integrata/server-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/55db7c43a245cda4728e20e07c87322529e886b5",
+    "drizzle-orm": "^0.45.4",
+    "express": "^4.22.3",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "drizzle-kit": "^0.31.11",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
