@@ -35,8 +35,9 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
 - Charts of accounts a company starts from: `services/templates.ts` — ASSOCIATION (Gold's codes, so Gold's books move
   over unchanged; surplus to 5004 General Fund) and MSME_TRADING (GST input / output, Schedule III heads).
 - **Vouchers are the only way into the books:** `createVoucher` in `services/vouchers.ts` (balanced to the paisa,
-  own accounts and parties, no group / inactive accounts, balance-sheet control account ⇔ a party of its type
-  (on income / expense heads a party type is a tag for analysis: any party, needed on new lines), open year,
+  own accounts and parties, no group / inactive accounts, control account (`party_mode` CONTROL: dues, vendors' dues, banks) ⇔ a party of its type;
+  a TAG head — and every income / expense head — names any business partner for analysis (needed on new lines,
+  history may have none), open year,
   idempotency key per company). Numbers `RV-2026-27-0001` per company, series, type and year (`number_series`), given
   on **posting** (drafts have none, so no gaps). `companies.series_per_product` numbers each product in its own series
   (`GOLD-RV-2026-27-0001`; `seriesFor`); Ledger's own entries stay shared. Numbers are labels — no report reads them

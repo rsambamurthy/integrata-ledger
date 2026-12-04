@@ -48,7 +48,7 @@ export const CancelBySourceBody = CancelBody.extend({ type: z.string().max(60), 
 const Opening = { openingBalance: Amount.nullish().transform((v) => (v === undefined || v === null ? v : String(v))), openingSide: z.enum(['DEBIT', 'CREDIT']).nullish(), openingDate: Day.nullish() };
 export const AccountBody = z.object({
   code: z.string().trim().min(1).max(20), name: z.string().trim().min(1).max(120), type: z.enum(['ASSET', 'LIABILITY', 'INCOME', 'EXPENSE', 'EQUITY']),
-  subType: z.string().max(60).nullish(), parentId: Id.nullish(), isGroup: z.boolean().optional(), partyTypeId: Id.nullish(), scheduleIii: z.string().max(60).nullish(), ...Opening,
+  subType: z.string().max(60).nullish(), parentId: Id.nullish(), isGroup: z.boolean().optional(), partyTypeId: Id.nullish(), partyMode: z.enum(['CONTROL', 'TAG']).optional(), scheduleIii: z.string().max(60).nullish(), ...Opening,
 });
 const Address = z.object({
   label: z.string().max(60).optional(), lines: z.string().max(500).nullish(), city: z.string().max(80).nullish(), pincode: z.string().max(10).nullish(),

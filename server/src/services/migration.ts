@@ -35,6 +35,9 @@ export const MigrationAccounts = z.object({
     parentCode: z.string().max(20).nullish(), isGroup: z.boolean().default(false), isActive: z.boolean().default(true),
     /** Control account: the party type (by name) every line must name a party of. */
     partyType: z.object({ name: z.string().trim().min(1).max(100), side: z.enum(['RECEIVABLE', 'PAYABLE', 'BOTH']) }).nullish(),
+    /** CONTROL: a sub-ledger (dues, vendors' dues, banks). TAG: a head that names a partner for analysis. Default:
+     *  TAG for income / expense heads, CONTROL otherwise. */
+    partyMode: z.enum(['CONTROL', 'TAG']).optional(),
     sortOrder: z.number().int().default(0), opening: Opening,
   })).min(1).max(2000),
 });
@@ -104,7 +107,8 @@ export async function importAccounts(companyId: string, input: z.input<typeof Mi
     let created = 0, updated = 0;
     const openings: { code: string; name: string; opening: unknown }[] = [];
     for (const a of b.accounts) {
-      const values = { name: a.name, type: a.type, subType: a.subType ?? null, isGroup: a.isGroup, isActive: a.isActive, sortOrder: a.sortOrder, partyTypeId: a.partyType ? await typeId(a.partyType) : null };
+      const partyMode = a.partyMode ?? (a.type === 'INCOME' || a.type === 'EXPENSE' ? 'TAG' : 'CONTROL');
+      const values = { name: a.name, type: a.type, subType: a.subType ?? null, isGroup: a.isGroup, isActive: a.isActive, sortOrder: a.sortOrder, partyTypeId: a.partyType ? await typeId(a.partyType) : null, partyMode };
       const found = existing.find((x) => x.code === a.code);
       if (found) {
         await tx.update(accounts).set({ ...values, updatedAt: new Date() }).where(eq(accounts.id, found.id));
