@@ -82,11 +82,22 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     turnover is above the limit and some apartment pays above the monthly limit). An unregistered association can't
     raise a tax document (`NOT_REGISTERED`); it posts plain vouchers.
   - Permissions `gst.documents`, `gst.returns`, `gst.manage`. Tests: `tests/gst.test.ts`.
+- **Migration** (`services/migration.ts`, `/api/v1/migration/*`, permission `migration.run` — never a product
+  key's default): a product's existing books come in as accounts (by code) → parties (by the product's reference,
+  `<product>:bp`) → vouchers in batches of 500 (original numbers, dates and status; same line checks except that
+  history may use accounts made inactive since; closed years don't block) → years (closed / reopened, with the
+  imported closing voucher) → `finish` (number series carry on after the highest imported number) → `compare` (the
+  product's trial balance and party balances against Ledger's, to the paisa). Every step can be re-run; vouchers are
+  keyed `<product>:migration:<ref>`. Opening balances typed on account / party records are **listed, not applied**
+  (Gold's trial balance leaves them out), so the books compare like for like.
+- A year's closing voucher is whichever `year_closes.closing_voucher_id` names (Ledger's own or an imported one):
+  P&L and the association turnover leave it out.
 - Postgres errors: `lib/pg.ts` (`isUniqueViolation`) — Drizzle wraps the driver's error, so never read `e.code`.
 - App and start-up: `app.ts` (the kit's security headers, `no-store`, `/api/health` with a database check, error
   handler), `main.ts` (migrations, pg-boss jobs, listen). Deploy: `Dockerfile`, `railway.json`.
 
 ## Release 1 still to come (design doc order)
-Gold posting by events (and the "Connect to Integrata Ledger" link through the Integrata organisation); screens on
+Gold switch-over: the migration run and comparison from Gold, then a connected association posts only to Ledger and
+reads its reports from Ledger (and the "Connect to Integrata Ledger" link through the Integrata organisation); screens on
 `@integrata/ui` with the product switcher; migration and comparison tool; the Park Avenue pilot. GST not yet:
 e-invoice (IRN) and e-way bills, 2B matching (release 3), round-off on invoices, B2C amendments tables.

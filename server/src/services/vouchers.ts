@@ -39,8 +39,11 @@ async function assertOpenYear(tx: Tx, companyId: string, fy: string) {
   if (closed) throw bad(`Financial year ${fy} is closed. Reopen it to change its vouchers.`, 'YEAR_CLOSED');
 }
 
-/** Checks the lines and gives them back in paise with their accounts. */
-async function checkLines(tx: Tx, companyId: string, lines: LineInput[]) {
+/**
+ * Checks the lines and gives them back in paise with their accounts. `history` (migration only) lets past entries
+ * keep lines on accounts that have since been made inactive.
+ */
+export async function checkLines(tx: Tx, companyId: string, lines: LineInput[], opts: { history?: boolean } = {}) {
   const problems: { path: string; message: string }[] = [];
   if (lines.length < 2) throw bad('A voucher needs at least two lines', 'TOO_FEW_LINES');
   const cooked = lines.map((l, i) => {
@@ -58,7 +61,7 @@ async function checkLines(tx: Tx, companyId: string, lines: LineInput[]) {
     const a = accs.find((x) => x.id === l.accountId);
     if (!a) { problems.push({ path: `lines.${l.i}.accountId`, message: 'Account not found in this company' }); continue; }
     if (a.isGroup) problems.push({ path: `lines.${l.i}.accountId`, message: `${a.code} ${a.name} is a group account; post to one of its accounts` });
-    if (!a.isActive) problems.push({ path: `lines.${l.i}.accountId`, message: `${a.code} ${a.name} is inactive` });
+    if (!a.isActive && !opts.history) problems.push({ path: `lines.${l.i}.accountId`, message: `${a.code} ${a.name} is inactive` });
     const p = l.partyId ? pts.find((x) => x.id === l.partyId) : null;
     if (l.partyId && !p) problems.push({ path: `lines.${l.i}.partyId`, message: 'Party not found in this company' });
     if (a.partyTypeId && !l.partyId) problems.push({ path: `lines.${l.i}.partyId`, message: `${a.code} ${a.name} is a control account: name the party` });

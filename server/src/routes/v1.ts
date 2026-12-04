@@ -22,6 +22,8 @@ import { decideMemberCharge } from '../lib/associationGst.js';
 import { taxOn } from '../lib/gst.js';
 import { money, toPaise } from '../lib/money.js';
 import { audit } from '../lib/audit.js';
+import * as migration from '../services/migration.js';
+import { MigrationAccounts, MigrationCompare, MigrationParties, MigrationVouchers, MigrationYears } from '../services/migration.js';
 
 export interface ApiPrincipal { keyId: string; companyId: string; product: string; productTenant: string | null; permissions: Set<Permission> }
 declare module 'express-serve-static-core' { interface Request { api?: ApiPrincipal } }
@@ -103,6 +105,13 @@ export const ROUTES: ApiRoute[] = [
   { method: 'get', path: '/gst/returns/gstr-3b', summary: 'GSTR-3B for a GSTIN and period', tags: ['GST'], query: GstinQuery },
   { method: 'get', path: '/gst/association/:fy', summary: "An association's GST position for a year (Circular 109/28/2019)", tags: ['GST'] },
   { method: 'post', path: '/gst/association/check', summary: 'Exempt or 18% for one apartment\'s maintenance', tags: ['GST'], body: MemberChargeCheck },
+  { method: 'put', path: '/migration/accounts', summary: 'Migration: the chart of accounts, matched by code', tags: ['Migration'], body: MigrationAccounts, idempotent: true },
+  { method: 'put', path: '/migration/parties', summary: 'Migration: parties, matched by your reference', tags: ['Migration'], body: MigrationParties, idempotent: true },
+  { method: 'post', path: '/migration/vouchers', summary: 'Migration: up to 500 vouchers with their own numbers, dates and status; repeats are skipped', tags: ['Migration'], body: MigrationVouchers, idempotent: true },
+  { method: 'put', path: '/migration/years', summary: 'Migration: closed and reopened years', tags: ['Migration'], body: MigrationYears, idempotent: true },
+  { method: 'post', path: '/migration/finish', summary: 'Migration: carry number series on from the highest imported number', tags: ['Migration'], idempotent: true },
+  { method: 'get', path: '/migration/status', summary: 'Migration: what has been brought in', tags: ['Migration'] },
+  { method: 'post', path: '/migration/compare', summary: "Migration: your trial balance (and party balances) against Ledger's, to the paisa", tags: ['Migration'], body: MigrationCompare },
   { method: 'get', path: '/years/:fy', summary: 'Year-end preview and status', tags: ['Year end'] },
   { method: 'post', path: '/years/:fy/close', summary: 'Close a financial year', tags: ['Year end'], body: CloseBody, idempotent: true },
   { method: 'post', path: '/years/:fy/reopen', summary: 'Reopen a closed year', tags: ['Year end'], body: CancelBody, idempotent: true },
@@ -214,6 +223,16 @@ export function v1Router() {
     const d = decideMemberCharge(await settingsOf(co(req)), { maintenancePaise: toPaise(b.amount), months: b.months, date: b.date });
     res.json({ ...d, monthly: money(d.monthlyPaise), limit: money(d.limitPaise), tax: money(d.taxability === 'TAXABLE' ? taxOn(toPaise(b.amount), d.rate) : 0) });
   }));
+
+  // Migration: bringing a product's existing books in, before it switches over.
+  const product = (req: Request) => req.api!.product;
+  r.put('/migration/accounts', can('migration.run'), ah(async (req, res) => res.json(await migration.importAccounts(co(req), validate(MigrationAccounts, req.body), actor(req)))));
+  r.put('/migration/parties', can('migration.run'), ah(async (req, res) => res.json(await migration.importParties(co(req), product(req), validate(MigrationParties, req.body), actor(req)))));
+  r.post('/migration/vouchers', can('migration.run'), ah(async (req, res) => res.json(await migration.importVouchers(co(req), product(req), validate(MigrationVouchers, req.body), actor(req)))));
+  r.put('/migration/years', can('migration.run'), ah(async (req, res) => res.json(await migration.importYears(co(req), product(req), validate(MigrationYears, req.body), actor(req)))));
+  r.post('/migration/finish', can('migration.run'), ah(async (req, res) => res.json(await migration.finishMigration(co(req), product(req), actor(req)))));
+  r.get('/migration/status', can('migration.run'), ah(async (req, res) => res.json(await migration.migrationStatus(co(req), product(req)))));
+  r.post('/migration/compare', can('migration.run'), ah(async (req, res) => res.json(await migration.compareBooks(co(req), product(req), validate(MigrationCompare, req.body)))));
 
   const withoutNet = <T extends { netSurplus: number }>({ netSurplus: _n, ...rest }: T) => rest;
   r.get('/years/:fy', can('reports.view'), ah(async (req, res) => res.json(withoutNet(await yearEnd.previewClose(co(req), validate(Fy, req.params.fy))))));

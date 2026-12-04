@@ -26,7 +26,7 @@ async function movements(companyId: string, from: string | null, to: string | nu
     where v.company_id = ${companyId} and v.status = 'POSTED'
       ${from ? sql`and v.date >= ${from}` : sql``} ${to ? sql`and v.date <= ${to}` : sql``}
       ${partyId ? sql`and l.party_id = ${partyId}` : sql``}
-      ${excludeClosing ? sql`and not (v.source_product = 'ledger' and v.source_type = 'year_close')` : sql``}
+      ${excludeClosing ? sql`and not exists (select 1 from year_closes yc where yc.closing_voucher_id = v.id)` : sql``}
     group by l.account_id`);
   return new Map((r.rows as { id: string; dr: string; cr: string }[]).map((x) => [x.id, toPaise(x.dr) - toPaise(x.cr)]));
 }

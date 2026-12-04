@@ -25,6 +25,7 @@ export const permissions = definePermissions({
     ] },
     { name: 'Administration', items: [
       { code: 'integrations.manage', label: 'Products that post here, API keys' },
+      { code: 'migration.run', label: "Bring in another product's books (accounts, parties, vouchers, years)", requires: ['reports.view'] },
       { code: 'users.manage', label: 'Users and roles' },
       { code: 'audit.view', label: 'Audit trail' },
     ] },

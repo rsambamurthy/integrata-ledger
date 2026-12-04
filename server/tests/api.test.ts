@@ -161,3 +161,21 @@ describe('product names, tenants and GST over the API', () => {
     expect(s.body.status).toBe('NOT_REQUIRED');
   });
 });
+
+describe('migration over the API', () => {
+  it('needs a key given migration.run, and serves status and compare', async () => {
+    const c = await request(app).post('/api/platform/companies').set(PLATFORM).send({ name: 'Park Avenue (migration)', template: 'ASSOCIATION' });
+    const gold = await keyFor(c.body.id, 'gold');
+    expect((await request(app).get('/api/v1/migration/status').set(gold)).status).toBe(403);
+    const mig = await keyFor(c.body.id, 'gold', ['migration.run', 'reports.view']);
+    const acc = await request(app).put('/api/v1/migration/accounts').set(mig).send({ accounts: [{ code: '4091', name: 'Garden', type: 'EXPENSE' }] });
+    expect(acc.body).toMatchObject({ created: 1, updated: 0 });
+    const v = await request(app).post('/api/v1/migration/vouchers').set(mig).send({ vouchers: [{ ref: 'je-1', number: 'PV-2025-26-0003', type: 'PV', date: '2025-06-01', status: 'POSTED', lines: [{ accountCode: '4091', debit: '250' }, { accountCode: '1001', credit: '250' }] }] });
+    expect(v.body).toMatchObject({ imported: 1, problems: [] });
+    expect((await request(app).get('/api/v1/migration/status').set(mig)).body.vouchers).toEqual({ POSTED: 1 });
+    const cmp = await request(app).post('/api/v1/migration/compare').set(mig).send({ asOf: '2026-03-31', accounts: [{ code: '4091', debit: '250', credit: '0' }, { code: '1001', debit: '0', credit: '250' }] });
+    expect(cmp.body.matches).toBe(true);
+    const fin = await request(app).post('/api/v1/migration/finish').set(mig).send({});
+    expect(fin.body.series).toEqual([{ type: 'PV', fy: '2025-26', last: 3 }]);
+  });
+});
