@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { cancelExternal, syncExternal } from '../src/services/external.js';
 import { importAccounts, importParties, importVouchers, importYears } from '../src/services/migration.js';
-import { accountTotals, profitAndLoss, trialBalance } from '../src/services/reports.js';
+import { accountTotals, profitAndLoss, trialBalance, vouchersWithLines } from '../src/services/reports.js';
 import { db, schema } from '../src/db/index.js';
 import { and, eq } from 'drizzle-orm';
 import { company } from './helpers.js';
@@ -108,6 +108,24 @@ describe('vouchers kept in step with a product record', () => {
     expect((await accountTotals(c.id, null, '2027-03-31')).rows[0].debit.amount).toBe('6000.00');
   });
 
+  it('gives posted vouchers with every line, partners by the product\'s reference, the record each mirrors', async () => {
+    const c = await connected();
+    await syncExternal(c.id, 'gold', 'v-1', receipt({ number: 'RV-1', date: '2026-05-01' }), 'gold');
+    await syncExternal(c.id, 'gold', 'v-2', { type: 'JV', date: '2026-06-01', narration: 'Repairs', status: 'POSTED', number: 'JV-1', lines: [L('4005', '200'), L('3001', undefined, '200')] }, 'gold');
+    await syncExternal(c.id, 'gold', 'v-3', receipt({ number: 'RV-3', status: 'CANCELLED', date: '2026-06-02' }), 'gold');
+    const all = await vouchersWithLines(c.id, 'gold', { from: '2026-04-01', to: '2027-03-31' });
+    expect(all.truncated).toBe(false);
+    expect(all.vouchers.map((v) => [v.number, v.externalRef])).toEqual([['RV-1', 'v-1'], ['JV-1', 'v-2']]);
+    expect(all.vouchers[0].lines).toEqual([
+      expect.objectContaining({ accountCode: '1001', partyRef: null, debit: { amount: '3000.00', currency: 'INR' } }),
+      expect.objectContaining({ accountCode: '1004', partyRef: 'bp-a101', partyName: 'A-101', credit: { amount: '3000.00', currency: 'INR' } }),
+    ]);
+    const cash = await vouchersWithLines(c.id, 'gold', { to: '2027-03-31', accounts: ['1001'] });
+    expect(cash.vouchers.map((v) => v.number)).toEqual(['RV-1']);
+    // Another product's key sees the voucher but not Gold's references.
+    expect((await vouchersWithLines(c.id, 'erp', { accounts: ['1001'] })).vouchers[0]).toMatchObject({ externalRef: null, lines: [expect.anything(), expect.objectContaining({ partyRef: null })] });
+  });
+
   it('is on the public API for product keys', async () => {
     const app = createApp();
     const PLATFORM = { authorization: 'Bearer test-platform-token-0123456789abcdef0123' };
@@ -125,5 +143,8 @@ describe('vouchers kept in step with a product record', () => {
     const totals = await request(app).get('/api/v1/reports/account-totals?from=2026-04-01&to=2027-03-31').set(gold);
     expect(totals.status).toBe(200);
     expect(totals.body.rows).toEqual([]);
+    const vs = await request(app).get('/api/v1/reports/vouchers?to=2027-03-31&accounts=1001,1002').set(gold);
+    expect(vs.status).toBe(200);
+    expect(vs.body).toMatchObject({ truncated: false, vouchers: [] });
   });
 });
