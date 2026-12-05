@@ -25,6 +25,8 @@ import { audit } from '../lib/audit.js';
 import * as migration from '../services/migration.js';
 import * as external from '../services/external.js';
 import { ExternalRef, ExternalVoucher } from '../services/external.js';
+import { createHandover, HandoverBody } from '../services/sessions.js';
+import { publicUrl } from '../lib/publicUrl.js';
 import { MigrationAccounts, MigrationCompare, MigrationParties, MigrationVouchers, MigrationYears } from '../services/migration.js';
 
 export interface ApiPrincipal { keyId: string; companyId: string; product: string; productTenant: string | null; permissions: Set<Permission> }
@@ -99,6 +101,7 @@ export const ROUTES: ApiRoute[] = [
   { method: 'put', path: '/vouchers/external/:ref', summary: 'Keep the voucher for one of your records in step with it (created, posted, cancelled, or replaced when a posted entry changed)', tags: ['Vouchers'], body: ExternalVoucher },
   { method: 'post', path: '/vouchers/external/:ref/cancel', summary: 'You deleted the record: cancel its voucher', tags: ['Vouchers'], body: CancelBody },
   { method: 'post', path: '/vouchers/cancel-by-source', summary: 'Cancel what one of your records posted', tags: ['Vouchers'], body: CancelBySourceBody, idempotent: true },
+  { method: 'post', path: '/handover', summary: 'A one-time link (2 minutes) that opens Ledger\'s screens, read-only, for one of your signed-in people', tags: ['Screens'], body: HandoverBody, statuses: { 201: 'Created' } },
   { method: 'get', path: '/reports/trial-balance', summary: 'Trial balance', tags: ['Reports'], query: AsOf },
   { method: 'get', path: '/reports/account-totals', summary: 'Total debits and credits posted to each account in a period, by code', tags: ['Reports'], query: Totals },
   { method: 'get', path: '/reports/vouchers', summary: 'Posted vouchers with all their lines, in a period, optionally only those touching some accounts (by code)', tags: ['Reports'], query: VoucherLinesQuery },
@@ -130,6 +133,47 @@ export const ROUTES: ApiRoute[] = [
   { method: 'post', path: '/years/:fy/reopen', summary: 'Reopen a closed year', tags: ['Year end'], body: CancelBody, idempotent: true },
 ];
 
+const can = (p: Permission) => permissions.require((req: Request) => req.api?.permissions, p);
+const co = (req: Request) => req.api!.companyId;
+
+/**
+ * Reading the books: the company, accounts, business partners, vouchers and reports. Mounted by the public API (product
+ * keys) and by Ledger's own screens (`routes/app.ts`, sessions), so both read them the same way.
+ */
+export function readRouter() {
+  const r = Router();
+  r.get('/company', ah(async (req, res) => {
+    const c = await companies.getCompany(co(req));
+    const types = await db.select().from(schema.partyTypes).where(eq(schema.partyTypes.companyId, c.id));
+    res.json({ id: c.id, name: c.name, kind: c.kind, currency: c.currency, fyStartMonth: c.fyStartMonth, template: c.template, partyTypes: types });
+  }));
+  r.get('/accounts', can('reports.view'), ah(async (req, res) => res.json({ items: await companies.listAccounts(co(req)) })));
+  r.get('/parties', can('reports.view'), ah(async (req, res) => {
+    const q = validate(PartyList, req.query);
+    const { rows, total } = await companies.listParties(co(req), q);
+    res.json(listAnswer(rows, total, q));
+  }));
+  r.get('/parties/:id', can('reports.view'), ah(async (req, res) => res.json(await companies.getParty(co(req), validate(Id, req.params.id)))));
+  r.get('/vouchers', can('vouchers.view'), ah(async (req, res) => {
+    const q = validate(VoucherList, req.query);
+    const { rows, total } = await vouchers.listVouchers(co(req), { ...q, since: q.since ? new Date(q.since) : undefined });
+    res.json(listAnswer(rows, total, q));
+  }));
+  r.get('/vouchers/:id', can('vouchers.view'), ah(async (req, res) => res.json(await vouchers.getVoucher(co(req), validate(Id, req.params.id)))));
+  r.get('/reports/trial-balance', can('reports.view'), ah(async (req, res) => res.json(await reports.trialBalance(co(req), validate(AsOf, req.query).asOf))));
+  r.get('/reports/account-totals', can('reports.view'), ah(async (req, res) => { const q = validate(Totals, req.query); res.json(await reports.accountTotals(co(req), q.from ?? null, q.to)); }));
+  r.get('/reports/vouchers', can('reports.view'), ah(async (req, res) => res.json(await reports.vouchersWithLines(co(req), req.api!.product, validate(VoucherLinesQuery, req.query)))));
+  r.get('/reports/ledger', can('reports.view'), ah(async (req, res) => res.json(await reports.ledger(co(req), validate(LedgerQuery, req.query)))));
+  r.get('/reports/profit-and-loss', can('reports.view'), ah(async (req, res) => {
+    const q = validate(Period, req.query);
+    const { netSurplus: _n, ...out } = await reports.profitAndLoss(co(req), q.from, q.to);
+    res.json(out);
+  }));
+  r.get('/reports/balance-sheet', can('reports.view'), ah(async (req, res) => res.json(await reports.balanceSheet(co(req), validate(AsOf, req.query).asOf))));
+  r.get('/reports/day-book', can('reports.view'), ah(async (req, res) => { const q = validate(Period, req.query); res.json(await reports.dayBook(co(req), q.from, q.to)); }));
+  return r;
+}
+
 export function v1Router() {
   const r = Router();
   r.get('/openapi.json', (_req, res) => res.json(openApi({ title: 'Integrata Ledger API', version: '1.0.0', keyPrefix: 'lg', routes: ROUTES })));
@@ -146,38 +190,23 @@ export function v1Router() {
   }));
   r.use(idempotency({ store, scope: (req) => req.api!.companyId }));
 
-  const can = (p: Permission) => permissions.require((req: Request) => req.api?.permissions, p);
-  const co = (req: Request) => req.api!.companyId;
+  r.use(readRouter());
+  // "Open in Integrata Ledger": a product hands one of its signed-in people over to Ledger's screens (read-only).
+  r.post('/handover', can('reports.view'), ah(async (req, res) =>
+    res.status(201).json(await createHandover(co(req), req.api!.product, validate(HandoverBody, req.body), publicUrl(req)))));
   const actor = (req: Request) => `api:${req.api!.product}:${req.api!.keyId.slice(0, 8)}`;
 
-  r.get('/company', ah(async (req, res) => {
-    const c = await companies.getCompany(co(req));
-    const types = await db.select().from(schema.partyTypes).where(eq(schema.partyTypes.companyId, c.id));
-    res.json({ id: c.id, name: c.name, kind: c.kind, currency: c.currency, fyStartMonth: c.fyStartMonth, template: c.template, partyTypes: types });
-  }));
 
-  r.get('/accounts', can('reports.view'), ah(async (req, res) => res.json({ items: await companies.listAccounts(co(req)) })));
   r.post('/accounts', can('accounts.manage'), ah(async (req, res) => res.status(201).json(await companies.createAccount(co(req), validate(AccountBody, req.body), actor(req)))));
   r.patch('/accounts/:id', can('accounts.manage'), ah(async (req, res) => res.json(await companies.updateAccount(co(req), validate(Id, req.params.id), validate(AccountBody.partial(), req.body), actor(req)))));
 
-  r.get('/parties', can('reports.view'), ah(async (req, res) => {
-    const q = validate(PartyList, req.query);
-    const { rows, total } = await companies.listParties(co(req), q);
-    res.json(listAnswer(rows, total, q));
-  }));
   r.post('/parties', can('parties.manage'), ah(async (req, res) => res.status(201).json(await companies.createParty(co(req), validate(PartyBody, req.body), actor(req)))));
-  r.get('/parties/:id', can('reports.view'), ah(async (req, res) => res.json(await companies.getParty(co(req), validate(Id, req.params.id)))));
   r.put('/parties/external/:type/:ref', can('parties.manage'), ah(async (req, res) => {
     const body = validate(PartyBody, req.body);
     const source = `${req.api!.product}:${validate(z.string().max(60), req.params.type)}`;
     res.json(await companies.upsertExternalParty(co(req), { ...body, externalSource: source, externalRef: validate(z.string().max(120), req.params.ref) }, actor(req)));
   }));
 
-  r.get('/vouchers', can('vouchers.view'), ah(async (req, res) => {
-    const q = validate(VoucherList, req.query);
-    const { rows, total } = await vouchers.listVouchers(co(req), { ...q, since: q.since ? new Date(q.since) : undefined });
-    res.json(listAnswer(rows, total, q));
-  }));
   r.post('/vouchers', can('vouchers.post'), ah(async (req, res) => {
     const b = validate(VoucherBody, req.body);
     const key = req.get('idempotency-key');
@@ -187,7 +216,6 @@ export function v1Router() {
     }, actor(req));
     res.status(v.replayed ? 200 : 201).json(v);
   }));
-  r.get('/vouchers/:id', can('vouchers.view'), ah(async (req, res) => res.json(await vouchers.getVoucher(co(req), validate(Id, req.params.id)))));
   r.patch('/vouchers/:id', can('vouchers.post'), ah(async (req, res) => res.json(await vouchers.updateDraft(co(req), validate(Id, req.params.id), validate(DraftBody, req.body), actor(req)))));
   r.put('/vouchers/external/:ref', can('vouchers.post'), can('vouchers.cancel'), ah(async (req, res) =>
     res.json(await external.syncExternal(co(req), req.api!.product, validate(ExternalRef, req.params.ref), validate(ExternalVoucher, req.body), actor(req), req.api!.productTenant))));
@@ -200,17 +228,6 @@ export function v1Router() {
   r.post('/vouchers/:id/post', can('vouchers.post'), ah(async (req, res) => res.json(await vouchers.postVoucher(co(req), validate(Id, req.params.id), actor(req)))));
   r.post('/vouchers/:id/cancel', can('vouchers.cancel'), ah(async (req, res) => res.json(await vouchers.cancelVoucher(co(req), validate(Id, req.params.id), validate(CancelBody, req.body).reason, actor(req)))));
 
-  r.get('/reports/trial-balance', can('reports.view'), ah(async (req, res) => res.json(await reports.trialBalance(co(req), validate(AsOf, req.query).asOf))));
-  r.get('/reports/account-totals', can('reports.view'), ah(async (req, res) => { const q = validate(Totals, req.query); res.json(await reports.accountTotals(co(req), q.from ?? null, q.to)); }));
-  r.get('/reports/vouchers', can('reports.view'), ah(async (req, res) => res.json(await reports.vouchersWithLines(co(req), req.api!.product, validate(VoucherLinesQuery, req.query)))));
-  r.get('/reports/ledger', can('reports.view'), ah(async (req, res) => res.json(await reports.ledger(co(req), validate(LedgerQuery, req.query)))));
-  r.get('/reports/profit-and-loss', can('reports.view'), ah(async (req, res) => {
-    const q = validate(Period, req.query);
-    const { netSurplus: _n, ...out } = await reports.profitAndLoss(co(req), q.from, q.to);
-    res.json(out);
-  }));
-  r.get('/reports/balance-sheet', can('reports.view'), ah(async (req, res) => res.json(await reports.balanceSheet(co(req), validate(AsOf, req.query).asOf))));
-  r.get('/reports/day-book', can('reports.view'), ah(async (req, res) => { const q = validate(Period, req.query); res.json(await reports.dayBook(co(req), q.from, q.to)); }));
 
   // GST
   r.get('/gst/registrations', can('gst.returns'), ah(async (req, res) => res.json({ items: await gst.listRegistrations(co(req)) })));

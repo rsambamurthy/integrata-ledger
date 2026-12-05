@@ -222,6 +222,50 @@ export const apiKeys = pgTable('api_keys', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
+// ── People on Ledger's screens ────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A one-time link a product makes for one of its signed-in people (Gold's treasurer: "Open in Integrata Ledger"),
+ * through its API key. Good for two minutes and once; stored as SHA-256. Opening it starts a `sessions` row.
+ */
+export const handoverLinks = pgTable('handover_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  hash: text('hash').notNull().unique(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  product: text('product').notNull(),
+  /** The person in the product: `<product>:<their id>`, with the name and email shown on Ledger's screens. */
+  userRef: text('user_ref').notNull(),
+  userName: text('user_name').notNull(),
+  userEmail: text('user_email'),
+  /** Where "Back to <product>" goes. */
+  returnUrl: text('return_url'),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/**
+ * A signed-in person on Ledger's screens: revocable, read-only for now (`permissions`), cookie `lg_session` holds the
+ * token, stored as SHA-256. Ends after 8 hours, or 1 hour without use, or on signing out.
+ */
+export const sessions = pgTable('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  hash: text('hash').notNull().unique(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  /** How the person came in: HANDOVER (from a product) — Sign in with Integrata comes next. */
+  via: text('via').notNull(),
+  product: text('product'),
+  userRef: text('user_ref').notNull(),
+  userName: text('user_name').notNull(),
+  userEmail: text('user_email'),
+  returnUrl: text('return_url'),
+  permissions: text('permissions').array().notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
+  revokedAt: ts('revoked_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [index('sessions_company').on(t.companyId)]);
+
 /** The API kit's Idempotency-Key answers (sqlStore). */
 export const apiIdempotency = pgTable('api_idempotency', {
   scope: text('scope').notNull(),

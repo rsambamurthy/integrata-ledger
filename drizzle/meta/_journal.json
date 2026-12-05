@@ -36,6 +36,13 @@
       "when": 1796402011999,
       "tag": "0004_external_ref",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796444732420,
+      "tag": "0005_screens_sessions",
+      "breakpoints": true
     }
   ]
 }
