@@ -3,7 +3,7 @@
  * trial balance, ledger (account or party), profit and loss / income and expenditure, balance sheet, day book.
  * Amounts are worked out in paise and returned as `{ amount, currency }`.
  */
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { HttpError } from '@integrata/server-kit';
 import { db, schema } from '../db/index.js';
 import { fromPaise, money, toPaise, type Paise } from '../lib/money.js';
@@ -124,6 +124,50 @@ export async function accountTotals(companyId: string, from: string | null, to: 
   const rows = (r.rows as { code: string; debit: string; credit: string }[])
     .map((x) => ({ code: x.code, debit: money(toPaise(x.debit)), credit: money(toPaise(x.credit)) }));
   return { from, to, rows };
+}
+
+/**
+ * Posted vouchers with all their lines — those touching any of `accounts` (codes) when given, else all — in a period
+ * (either end open). Lines name accounts by code and business partners by the product's own reference
+ * (`<product>:<partyKind>`), and each voucher carries the product record it mirrors (`externalRef`), so a product that
+ * draws its own ledgers, cash book, day book or receipts and payments can do so from Ledger's books. Capped at
+ * `VOUCHER_LIMIT` (`truncated`).
+ */
+export const VOUCHER_LIMIT = 20_000;
+export async function vouchersWithLines(companyId: string, product: string, q: { from?: string | null; to?: string | null; accounts?: string[]; partyKind?: string }) {
+  const where = [eq(vouchers.companyId, companyId), eq(vouchers.status, 'POSTED')];
+  if (q.from) where.push(sql`${vouchers.date} >= ${q.from}`);
+  if (q.to) where.push(sql`${vouchers.date} <= ${q.to}`);
+  if (q.accounts?.length) {
+    where.push(sql`exists (select 1 from voucher_lines l join accounts a on a.id = l.account_id
+      where l.voucher_id = ${vouchers.id} and a.code in (${sql.join(q.accounts.map((c) => sql`${c}`), sql`, `)}))`);
+  }
+  const vs = await db.select({
+    id: vouchers.id, number: vouchers.number, type: vouchers.type, date: vouchers.date, narration: vouchers.narration,
+    externalRef: vouchers.externalRef, sourceProduct: vouchers.sourceProduct, createdAt: vouchers.createdAt,
+  }).from(vouchers).where(and(...where)).orderBy(asc(vouchers.date), asc(vouchers.createdAt), asc(vouchers.id)).limit(VOUCHER_LIMIT + 1);
+  const truncated = vs.length > VOUCHER_LIMIT;
+  const list = vs.slice(0, VOUCHER_LIMIT);
+  const source = `${product}:${q.partyKind ?? 'bp'}`;
+  const lines = list.length ? await db.select({
+    voucherId: voucherLines.voucherId, id: voucherLines.id, lineNo: voucherLines.lineNo, accountCode: accounts.code,
+    partyRef: sql<string | null>`case when ${parties.externalSource} = ${source} then ${parties.externalRef} end`,
+    partyName: parties.name, debit: voucherLines.debit, credit: voucherLines.credit, narration: voucherLines.narration,
+  }).from(voucherLines).innerJoin(accounts, eq(accounts.id, voucherLines.accountId)).leftJoin(parties, eq(parties.id, voucherLines.partyId))
+    .where(inArray(voucherLines.voucherId, list.map((v) => v.id))).orderBy(asc(voucherLines.lineNo)) : [];
+  const byVoucher = new Map<string, typeof lines>();
+  for (const l of lines) byVoucher.set(l.voucherId, [...(byVoucher.get(l.voucherId) ?? []), l]);
+  return {
+    from: q.from ?? null, to: q.to ?? null, truncated,
+    vouchers: list.map((v) => ({
+      id: v.id, number: v.number, type: v.type, date: v.date, narration: v.narration,
+      externalRef: v.sourceProduct === product ? v.externalRef : null, createdAt: v.createdAt.toISOString(),
+      lines: (byVoucher.get(v.id) ?? []).map((l) => ({
+        id: l.id, accountCode: l.accountCode, partyRef: l.partyRef, partyName: l.partyName,
+        debit: money(toPaise(l.debit)), credit: money(toPaise(l.credit)), narration: l.narration,
+      })),
+    })),
+  };
 }
 
 /** Every posted voucher in a period with its lines, in date order. */

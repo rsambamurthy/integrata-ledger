@@ -48,7 +48,9 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   checked against the state code. A product's own record (Gold's flat, VendorGate's supplier) is
   `upsertExternalParty` keyed by `<product>:<type>` + its reference.
 - Reports from posted vouchers plus opening balances only: `services/reports.ts` (`accountTotals` — each account's
-  posted debits and credits by code, for products that draw their own statements (Gold) —, trial balance, ledger with running
+  posted debits and credits by code, and `vouchersWithLines` — posted vouchers with every line, partners by the
+  product's reference and the record each mirrors — for products that draw their own statements, ledgers, cash book and
+  day book (Gold) —, trial balance, ledger with running
   balance, profit and loss / income and expenditure, balance sheet with surplus not yet closed, day book).
 - Year end: `services/yearEnd.ts` — `previewClose`, `closeYear` (refuses drafts; one closing JV into the surplus
   account, source `ledger/year_close`, left out of P&L so a closed year still shows its income), `reopenYear`.

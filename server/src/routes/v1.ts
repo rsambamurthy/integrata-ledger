@@ -65,6 +65,12 @@ export const PartyBody = z.object({
 const Period = z.object({ from: Day, to: Day });
 const AsOf = z.object({ asOf: Day });
 const Totals = z.object({ from: Day.optional(), to: Day });
+const VoucherLinesQuery = z.object({
+  from: Day.optional(), to: Day.optional(),
+  /** Account codes, comma-separated: only vouchers touching one of them. */
+  accounts: z.string().max(2000).optional().transform((x) => (x ? x.split(',').map((c) => c.trim()).filter(Boolean) : undefined)),
+  partyKind: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/).optional(),
+});
 const LedgerQuery = Period.extend({ accountId: Id, partyId: Id.optional() });
 const VoucherList = ListQuery.extend({ from: Day.optional(), to: Day.optional(), type: VoucherType.optional(), status: z.enum(['DRAFT', 'POSTED', 'CANCELLED']).optional() });
 const PartyList = ListQuery.extend({ search: z.string().max(100).optional(), kind: z.enum(['CUSTOMER', 'SUPPLIER', 'BANK', 'UNIT', 'OTHER']).optional() });
@@ -95,6 +101,7 @@ export const ROUTES: ApiRoute[] = [
   { method: 'post', path: '/vouchers/cancel-by-source', summary: 'Cancel what one of your records posted', tags: ['Vouchers'], body: CancelBySourceBody, idempotent: true },
   { method: 'get', path: '/reports/trial-balance', summary: 'Trial balance', tags: ['Reports'], query: AsOf },
   { method: 'get', path: '/reports/account-totals', summary: 'Total debits and credits posted to each account in a period, by code', tags: ['Reports'], query: Totals },
+  { method: 'get', path: '/reports/vouchers', summary: 'Posted vouchers with all their lines, in a period, optionally only those touching some accounts (by code)', tags: ['Reports'], query: VoucherLinesQuery },
   { method: 'get', path: '/reports/ledger', summary: 'Ledger of an account (or one party in it)', tags: ['Reports'], query: LedgerQuery },
   { method: 'get', path: '/reports/profit-and-loss', summary: 'Profit and loss / income and expenditure', tags: ['Reports'], query: Period },
   { method: 'get', path: '/reports/balance-sheet', summary: 'Balance sheet', tags: ['Reports'], query: AsOf },
@@ -195,6 +202,7 @@ export function v1Router() {
 
   r.get('/reports/trial-balance', can('reports.view'), ah(async (req, res) => res.json(await reports.trialBalance(co(req), validate(AsOf, req.query).asOf))));
   r.get('/reports/account-totals', can('reports.view'), ah(async (req, res) => { const q = validate(Totals, req.query); res.json(await reports.accountTotals(co(req), q.from ?? null, q.to)); }));
+  r.get('/reports/vouchers', can('reports.view'), ah(async (req, res) => res.json(await reports.vouchersWithLines(co(req), req.api!.product, validate(VoucherLinesQuery, req.query)))));
   r.get('/reports/ledger', can('reports.view'), ah(async (req, res) => res.json(await reports.ledger(co(req), validate(LedgerQuery, req.query)))));
   r.get('/reports/profit-and-loss', can('reports.view'), ah(async (req, res) => {
     const q = validate(Period, req.query);
