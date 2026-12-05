@@ -3,3 +3,4 @@ server/dist/
 .env
 *.log
 coverage/
+web/dist/
