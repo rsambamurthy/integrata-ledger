@@ -21,9 +21,8 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
 ### Differences from the Integrata Standard
 - **Companies, not workspaces, are the tenant** (`company_id` on every table): one set of books per legal entity, and a
   workspace in another product may keep several. A company links to an Integrata organisation by `integrata_org_id`.
-- **No staff sessions yet.** Release 1 PR 1 has only the public API (product keys) and the platform API
-  (`PLATFORM_TOKEN`). Staff screens, MFA, CSRF and Sign in with Integrata / the signed-link hand-over from Gold come
-  with the screens PR.
+- **People sign in through a product for now.** The screens open from SmartAppt Gold's "Open in Integrata Ledger"
+  (one-time hand-over link → session); Sign in with Integrata (with its two-step) comes next. Sessions are read-only.
 
 ## Where things live
 
@@ -105,12 +104,22 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   The product's own closed-year and approval rules apply, so the line checks run as for history.
 - A year's closing voucher is whichever `year_closes.closing_voucher_id` names (Ledger's own or an imported one):
   P&L and the association turnover leave it out.
+- **Screens** (`web/`, Vite + React on `@integrata/ui`, served by the same app from `web/dist`; `WEB_DIST` overrides, the
+  Dockerfile builds it): Overview, Vouchers (+ one voucher), Reports (trial balance, income and expenditure / P&L,
+  balance sheet, ledger, day book), Business Partners — read-only. The kit's `AppFrame` with the product switcher
+  (`lib/products.ts`: back to the product the person came from). Tests: `cd web && npm test`.
+  - Hand-over (`services/sessions.ts`): a product key calls `POST /api/v1/handover` with its signed-in person → a
+    one-time link (2 minutes, SHA-256 in `handover_links`); `GET /handover/:token` opens it once and sets the
+    `lg_session` cookie (HttpOnly, SameSite=Lax, Secure in production; `sessions`: 8 hours, 1 hour idle, revocable,
+    `SESSION_PERMISSIONS` read-only). Every sign-in and sign-out is audited.
+  - The screens' API `/api/app` (`routes/app.ts`): the session → `req.api`, then the **same** `readRouter` as the
+    public API (routes/v1.ts) — add a read endpoint there once and both get it. The kit's CSRF guard (X-Requested-With)
+    on writes; `/me`, `/sign-out`. Tests: `tests/screens.test.ts`, `tests/web.test.ts`.
 - Postgres errors: `lib/pg.ts` (`isUniqueViolation`) — Drizzle wraps the driver's error, so never read `e.code`.
 - App and start-up: `app.ts` (the kit's security headers, `no-store`, `/api/health` with a database check, error
   handler), `main.ts` (migrations, pg-boss jobs, listen). Deploy: `Dockerfile`, `railway.json`.
 
 ## Release 1 still to come (design doc order)
-Gold switch-over: the migration run and comparison from Gold, then a connected association posts only to Ledger and
-reads its reports from Ledger (and the "Connect to Integrata Ledger" link through the Integrata organisation); screens on
-`@integrata/ui` with the product switcher; migration and comparison tool; the Park Avenue pilot. GST not yet:
+Sign in with Integrata on the screens (and the "Connect to Integrata Ledger" link through the Integrata organisation);
+entering vouchers on the screens for companies without a product; Gold posting only to Ledger. GST not yet:
 e-invoice (IRN) and e-way bills, 2B matching (release 3), round-off on invoices, B2C amendments tables.

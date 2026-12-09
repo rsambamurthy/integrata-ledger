@@ -8,6 +8,8 @@ const Env = z.object({
   LOG_LEVEL: z.string().default('info'),
   /** Platform operators: create companies and their API keys (Bearer token). Unset = no platform API. */
   PLATFORM_TOKEN: z.string().min(32).optional(),
+  /** Ledger's own address, for the links it makes (hand-over). Unset = the address the request came in on. */
+  PUBLIC_URL: z.url().optional(),
 });
 
 const parsed = Env.parse(process.env);

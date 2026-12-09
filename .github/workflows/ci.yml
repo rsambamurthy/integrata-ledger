@@ -18,10 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+        with: { node-version: 22, cache: npm, cache-dependency-path: '**/package-lock.json' }
       - run: npm ci
       - run: npm run typecheck
       - name: Migrations match the schema
         run: npx drizzle-kit generate --name ci_check && git diff --exit-code drizzle || (echo "Run npm run db:generate and commit the migration" && exit 1)
       - run: npm test
       - run: npm audit --omit=dev --audit-level=high
+      - name: Screens build and test
+        working-directory: web
+        run: npm ci && npm run build && npm test && npm audit --omit=dev --audit-level=high
