@@ -5,7 +5,9 @@
   "description": "Integrata Ledger: double-entry books for associations, MSMEs and the customers of Integrata products",
   "license": "UNLICENSED",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "tsx watch server/src/main.ts",
     "build": "tsc -p server/tsconfig.json",
@@ -33,5 +35,8 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
+  },
+  "overrides": {
+    "unzipper": "^0.12.5"
   }
 }
