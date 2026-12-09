@@ -25,7 +25,7 @@ export function Vouchers() {
   return (
     <>
       <PageHeader title="Vouchers" sub="Every entry in the books. Entries are made in SmartAppt Gold and appear here within a minute." />
-      <Card>
+      <Card className="section-card">
         <FieldGrid cols={4}>
           <Field label="Type"><select value={f.type} onChange={(e) => set('type', e.target.value)}><option value="">All</option>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></Field>
           <Field label="Status"><select value={f.status} onChange={(e) => set('status', e.target.value)}><option value="">All</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
@@ -34,7 +34,7 @@ export function Vouchers() {
         </FieldGrid>
       </Card>
       <Loading state={s}>{() => (
-        <Card pad={false}>
+        <Card className="section-card" pad={false}>
           <Table rows={s.data!.items} onRowClick={(r) => nav(`/vouchers/${r.id}`)} empty="No vouchers match." columns={[
             { label: 'Date', key: 'date', render: (r: VoucherRow) => fmtDate(r.date) },
             { label: 'Number', key: 'number', render: (r: VoucherRow) => r.number ?? `${r.type} (draft)` },
@@ -63,8 +63,8 @@ export function VoucherDetail() {
         <>
           <PageHeader title={v.number ?? `${v.type} (draft)`} sub={`${fmtDate(v.date)} · ${productName(v.sourceProduct)}`} actions={statusBadge(v.status)} />
           {v.status === 'CANCELLED' && <Alert kind="warning">Cancelled {fmtDateTime(v.cancelledAt)}{v.cancelReason ? `: ${v.cancelReason}` : ''}.</Alert>}
-          <Card><p>{v.narration}</p></Card>
-          <Card pad={false}>
+          <Card className="section-card"><p>{v.narration}</p></Card>
+          <Card className="section-card" pad={false}>
             <Table rowKey="lineNo" rows={v.lines} columns={[
               { label: 'Account', key: 'accountName', render: (l: Line) => <Link to={`/reports/ledger?accountId=${l.accountId}`}>{l.accountCode} {l.accountName}</Link> },
               { label: 'Business partner', key: 'partyName', render: (l: Line) => l.partyName ?? '' },

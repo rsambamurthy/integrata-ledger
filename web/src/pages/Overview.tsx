@@ -22,13 +22,13 @@ export function Overview() {
       <PageHeader title={me.company.name} sub={`Financial year ${fy.name} · read-only view of the books kept in Integrata Ledger`} />
       <Loading state={pl}>{() => (
         <StatGrid>
-          <Stat label={assoc ? 'Income this year' : 'Income this year'} value={moneyShort(pl.data!.totalIncome.amount)} />
+          <Stat label="Income this year" value={moneyShort(pl.data!.totalIncome.amount)} />
           <Stat label={assoc ? 'Expenditure this year' : 'Expenses this year'} value={moneyShort(pl.data!.totalExpense.amount)} />
           <Stat label={Number(pl.data!.surplus.amount) >= 0 ? (assoc ? 'Surplus' : 'Profit') : (assoc ? 'Deficit' : 'Loss')} tone={Number(pl.data!.surplus.amount) >= 0 ? 'success' : 'warning'} value={moneyShort(Math.abs(Number(pl.data!.surplus.amount)))} />
           {bs.data && <Stat label="Total assets" value={moneyShort(bs.data.totalAssets.amount)} />}
         </StatGrid>
       )}</Loading>
-      <Card title="Latest entries" actions={<Link to="/vouchers">All vouchers</Link>} pad={false}>
+      <Card className="section-card" title="Latest entries" actions={<Link to="/vouchers">All vouchers</Link>} pad={false}>
         <Loading state={recent}>{() => (
           <Table rows={recent.data!.items} empty="No entries yet." columns={[
             { label: 'Date', key: 'date', render: (r) => fmtDate(r.date) },

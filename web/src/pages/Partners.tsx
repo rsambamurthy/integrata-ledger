@@ -14,9 +14,9 @@ export function Partners() {
   return (
     <>
       <PageHeader title="Business Partners" sub="Flats, suppliers, banks and others the books name." />
-      <Card><FieldGrid cols={3}><Field label="Search"><input value={search} placeholder="Name or code" onChange={(e) => { setPage(1); setSearch(e.target.value); }} /></Field></FieldGrid></Card>
+      <Card className="section-card"><FieldGrid cols={3}><Field label="Search"><input value={search} placeholder="Name or code" onChange={(e) => { setPage(1); setSearch(e.target.value); }} /></Field></FieldGrid></Card>
       <Loading state={s}>{() => (
-        <Card pad={false}>
+        <Card className="section-card" pad={false}>
           <Table rows={s.data!.items} empty="No business partners match." columns={[
             { label: 'Code', key: 'code' },
             { label: 'Name', key: 'name' },

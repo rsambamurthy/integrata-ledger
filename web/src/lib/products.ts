@@ -3,6 +3,7 @@ import type { SwitcherProduct } from '@integrata/ui';
 /** Product names on Ledger's screens, by the key a product posts with. */
 export const PRODUCT_NAMES: Record<string, string> = {
   gold: 'SmartAppt Gold', erp: 'Integrata ERP', vendorgate: 'VendorGate', quayly: 'Quayly',
+  ledger: 'Integrata Ledger', manual: 'Integrata Ledger',
 };
 export const productName = (key: string | null | undefined) => (key ? PRODUCT_NAMES[key] ?? key : 'Integrata');
 

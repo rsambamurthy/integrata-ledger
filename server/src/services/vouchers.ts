@@ -215,7 +215,7 @@ export async function listVouchers(companyId: string, q: { from?: string; to?: s
     db.select({
       id: vouchers.id, number: vouchers.number, type: vouchers.type, date: vouchers.date, narration: vouchers.narration, status: vouchers.status,
       sourceProduct: vouchers.sourceProduct, sourceType: vouchers.sourceType, sourceId: vouchers.sourceId,
-      total: sql<string>`(select coalesce(sum(debit), 0)::numeric(15,2)::text from voucher_lines where voucher_id = ${vouchers.id})`,
+      total: sql<string>`(select coalesce(sum(vl.debit), 0)::numeric(15,2)::text from voucher_lines vl where vl.voucher_id = "vouchers"."id")`,
       updatedAt: vouchers.updatedAt,
     }).from(vouchers).where(where).orderBy(desc(vouchers.date), desc(vouchers.number)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     db.select({ n: sql<number>`count(*)::int` }).from(vouchers).where(where),

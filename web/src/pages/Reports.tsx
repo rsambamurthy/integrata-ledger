@@ -7,7 +7,7 @@ import { asOnFor, financialYear } from '../lib/fy';
 import { amt, bal } from '../lib/money';
 import { incomeStatementName } from '../lib/products';
 import { useData, useMe } from '../lib/session';
-import { AsOnPicker, Loading, PeriodPicker } from './common';
+import { AsOnPicker, Loading, PeriodPicker, TotalCard } from './common';
 
 const useYear = () => {
   const me = useMe();
@@ -25,7 +25,7 @@ export function TrialBalance() {
       <PageHeader title="Trial balance" sub={`As on ${fmtDate(asOn)}`} actions={s.data && <Badge tone={s.data.balanced ? 'success' : 'error'}>{s.data.balanced ? 'Balanced' : 'Does not balance'}</Badge>} />
       <AsOnPicker asOn={asOn} onChange={setAsOn} />
       <Loading state={s}>{() => (
-        <Card pad={false}>
+        <Card className="section-card" pad={false}>
           <Table rowKey="accountId" rows={[...s.data!.rows, { accountId: 'total', code: '', name: 'Total', type: '', debit: s.data!.totals.debit, credit: s.data!.totals.credit } as never]}
             empty="Nothing has been posted up to this date." columns={[
               { label: 'Code', key: 'code', render: (r: { code: string; accountId: string }) => r.code ? <Link to={`/reports/ledger?accountId=${r.accountId}`}>{r.code}</Link> : '' },
@@ -47,7 +47,7 @@ export function IncomeStatement() {
   const title = incomeStatementName(me.company.kind);
   const assoc = me.company.kind === 'ASSOCIATION';
   const section = (label: string, rows: Row[], total: Money) => (
-    <Card title={label} pad={false}>
+    <Card className="section-card" title={label} pad={false}>
       <Table rowKey="accountId" rows={[...rows, { accountId: 'total', code: '', name: `Total ${label.toLowerCase()}`, amount: total }]} empty="None in this period." columns={[
         { label: 'Code', key: 'code', render: (r: Row) => r.code ? <Link to={`/reports/ledger?accountId=${r.accountId}&from=${p.from}&to=${p.to}`}>{r.code}</Link> : '' },
         { label: 'Account', key: 'name', render: (r: Row) => r.accountId === 'total' ? <strong>{r.name}</strong> : r.name },
@@ -65,9 +65,7 @@ export function IncomeStatement() {
           <>
             {section(assoc ? 'Income' : 'Income', s.data!.income, s.data!.totalIncome)}
             {section(assoc ? 'Expenditure' : 'Expenses', s.data!.expense, s.data!.totalExpense)}
-            <Card>
-              <strong>{surplus >= 0 ? (assoc ? 'Surplus' : 'Profit') : (assoc ? 'Deficit' : 'Loss')}: {amt({ ...s.data!.surplus, amount: String(Math.abs(surplus)) })}</strong>
-            </Card>
+            <TotalCard label={surplus >= 0 ? (assoc ? 'Surplus' : 'Profit') : (assoc ? 'Deficit' : 'Loss')} amount={amt({ ...s.data!.surplus, amount: String(Math.abs(surplus)) })} />
           </>
         );
       }}</Loading>
@@ -79,13 +77,13 @@ export function BalanceSheet() {
   const fy = useYear();
   const [asOn, setAsOn] = useState(asOnFor(fy));
   const s = useData<{ assets: Row[]; liabilities: Row[]; equity: Row[]; surplusNotClosed: Money; totalAssets: Money; totalLiabilitiesAndEquity: Money; balanced: boolean }>(`/reports/balance-sheet${qs({ asOf: asOn })}`);
-  const block = (label: string, rows: Row[], extra?: Row) => (
-    <Card title={label} pad={false}>
-      <Table rowKey="accountId" rows={extra ? [...rows, extra] : rows} empty="None." columns={[
+  const block = (label: string, rows: Row[], extra?: Row, total?: Money) => (
+    <Card className="section-card" title={label} pad={false}>
+      {!rows.length && !extra ? <p className="pad muted">None.</p> : <Table rowKey="accountId" rows={[...rows, ...(extra ? [extra] : []), ...(total ? [{ accountId: 'total', code: '', name: `Total ${label.toLowerCase()}`, amount: total }] : [])]} empty="None." columns={[
         { label: 'Code', key: 'code', render: (r: Row) => r.code ? <Link to={`/reports/ledger?accountId=${r.accountId}`}>{r.code}</Link> : '' },
-        { label: 'Account', key: 'name' },
-        { label: 'Amount', key: 'amount', align: 'right', render: (r: Row) => amt(r.amount) },
-      ]} />
+        { label: 'Account', key: 'name', render: (r: Row) => r.accountId === 'total' ? <strong>{r.name}</strong> : r.name },
+        { label: 'Amount', key: 'amount', align: 'right', render: (r: Row) => r.accountId === 'total' ? <strong>{amt(r.amount)}</strong> : amt(r.amount) },
+      ]} />}
     </Card>
   );
   return (
@@ -94,11 +92,10 @@ export function BalanceSheet() {
       <AsOnPicker asOn={asOn} onChange={setAsOn} />
       <Loading state={s}>{() => (
         <>
-          {block('Assets', s.data!.assets)}
-          <Card><strong>Total assets: {amt(s.data!.totalAssets)}</strong></Card>
+          {block('Assets', s.data!.assets, undefined, s.data!.totalAssets)}
           {block('Liabilities', s.data!.liabilities)}
           {block('Funds and equity', s.data!.equity, Number(s.data!.surplusNotClosed.amount) ? { accountId: 'surplus', code: '', name: 'Surplus of the year, not yet closed', amount: s.data!.surplusNotClosed } : undefined)}
-          <Card><strong>Total liabilities and funds: {amt(s.data!.totalLiabilitiesAndEquity)}</strong></Card>
+          <TotalCard label="Total liabilities and funds" amount={amt(s.data!.totalLiabilitiesAndEquity)} />
         </>
       )}</Loading>
     </>
@@ -117,7 +114,7 @@ export function LedgerReport() {
   return (
     <>
       <PageHeader title="Ledger" sub={s.data ? `${s.data.account.code} ${s.data.account.name} · ${fmtDate(p.from)} to ${fmtDate(p.to)}` : 'Pick an account'} />
-      <Card>
+      <Card className="section-card">
         <FieldGrid cols={3}>
           <Field label="Account">
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
@@ -130,7 +127,7 @@ export function LedgerReport() {
         </FieldGrid>
       </Card>
       {accountId && <Loading state={s}>{() => (
-        <Card pad={false}>
+        <Card className="section-card" pad={false}>
           <div className="pad row-between"><span>Opening balance</span><strong>{bal(s.data!.opening)}</strong></div>
           <Table rowKey="voucherId" rows={s.data!.rows.map((r, i) => ({ ...r, key: `${r.voucherId}-${i}` }))} empty="No entries in this period." columns={[
             { label: 'Date', key: 'date', render: (r: LedgerRow) => fmtDate(r.date) },
@@ -159,7 +156,7 @@ export function DayBook() {
       <PageHeader title="Day book" sub={`${fmtDate(p.from)} to ${fmtDate(p.to)}`} />
       <PeriodPicker from={p.from} to={p.to} onChange={setP} />
       <Loading state={s}>{() => (
-        <Card pad={false}>
+        <Card className="section-card" pad={false}>
           <Table rowKey="key" rows={s.data!.rows.map((r, i) => ({ ...r, key: `${r.voucherId}-${i}`, first: i === 0 || s.data!.rows[i - 1].voucherId !== r.voucherId }))} empty="No entries in this period." columns={[
             { label: 'Date', key: 'date', render: (r: DayRow & { first: boolean }) => r.first ? fmtDate(r.date) : '' },
             { label: 'Voucher', key: 'number', render: (r: DayRow & { first: boolean }) => r.first ? <Link to={`/vouchers/${r.voucherId}`}>{r.number ?? r.type}</Link> : '' },
