@@ -60,6 +60,8 @@ describe('public API /api/v1', () => {
     expect(again.body.id).toBe(first.body.id);
     const list = await request(app).get('/api/v1/vouchers?type=RV').set(gold);
     expect(list.body.total).toBe(1);
+    // Each voucher in the list carries its own total (the screens' Amount column).
+    expect(list.body.items[0].total).toBe('3000.00');
     const tb = await request(app).get('/api/v1/reports/trial-balance?asOf=2027-03-31').set(gold);
     expect(tb.body.balanced).toBe(true);
   });
