@@ -199,7 +199,7 @@ describe('GST for associations (Circular 109/28/2019)', () => {
     expect(a.lines[0].rule).toMatch(/whole amount/);
     const v = await getVoucher(c.id, a.voucherId);
     expect(v.lines.find((l) => l.accountId === c.acc('1004'))).toMatchObject({ debit: '11820.00', partyId: big.id });
-    expect(v.lines.find((l) => l.accountId === c.acc('2005'))).toMatchObject({ credit: '810.00' });
+    expect(v.lines.find((l) => l.accountId === c.acc('2901'))).toMatchObject({ credit: '810.00' });
     const b = await bill(small.id, '6000');
     expect([b.lines[0].taxability, b.total.amount]).toEqual(['EXEMPT', '7200.00']);
     const r = await gstr1(c.id, reg.gstin, '2026-06-01', '2026-06-30');

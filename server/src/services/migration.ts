@@ -107,10 +107,17 @@ export async function importAccounts(companyId: string, input: z.input<typeof Mi
     const existing = await tx.select().from(accounts).where(eq(accounts.companyId, companyId));
     let created = 0, updated = 0;
     const openings: { code: string; name: string; opening: unknown }[] = [];
+    const problems: { code: string; name: string; message: string }[] = [];
     for (const a of b.accounts) {
       const partyMode = a.partyMode ?? (a.type === 'INCOME' || a.type === 'EXPENSE' ? 'TAG' : 'CONTROL');
       const values = { name: a.name, type: a.type, subType: a.subType ?? null, isGroup: a.isGroup, isActive: a.isActive, sortOrder: a.sortOrder, partyTypeId: a.partyType ? await typeId(a.partyType) : null, partyMode };
       const found = existing.find((x) => x.code === a.code);
+      // Ledger's own heads keep their role: a product may rename one, never turn it into another kind of account, and
+      // never take over a GST head (its code is Ledger's; the product numbers its own heads elsewhere).
+      if (found?.isSystem && (found.type !== a.type || (found.subType === 'GST' && a.subType !== 'GST'))) {
+        problems.push({ code: a.code, name: a.name, message: `${a.code} is Integrata Ledger's ${found.name}; give ${a.name} another code` });
+        continue;
+      }
       if (found) {
         await tx.update(accounts).set({ ...values, updatedAt: new Date() }).where(eq(accounts.id, found.id));
         updated++;
@@ -122,13 +129,13 @@ export async function importAccounts(companyId: string, input: z.input<typeof Mi
       if (a.opening && toPaise(a.opening.amount) !== 0) openings.push({ code: a.code, name: a.name, opening: a.opening });
     }
     for (const a of b.accounts) {
-      if (!a.parentCode) continue;
+      if (!a.parentCode || problems.some((p) => p.code === a.code)) continue;
       const parent = existing.find((x) => x.code === a.parentCode);
       if (!parent) throw bad(`Account ${a.code}'s parent ${a.parentCode} is not in the chart`, 'INVALID_ACCOUNT');
       await tx.update(accounts).set({ parentId: parent.id }).where(and(eq(accounts.companyId, companyId), eq(accounts.code, a.code)));
     }
-    await audit(tx, { companyId, entity: 'migration', entityId: 'accounts', action: 'IMPORT', actor, after: { created, updated } });
-    return { created, updated, openingsNotImported: openings };
+    await audit(tx, { companyId, entity: 'migration', entityId: 'accounts', action: 'IMPORT', actor, after: { created, updated, refused: problems.length } });
+    return { created, updated, openingsNotImported: openings, problems };
   });
 }
 

@@ -33,6 +33,10 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
 - Financial years April–March by default (`companies.fy_start_month`), named `2026-27` (`lib/fy.ts`).
 - Charts of accounts a company starts from: `services/templates.ts` — ASSOCIATION (Gold's codes, so Gold's books move
   over unchanged; surplus to 5004 General Fund) and MSME_TRADING (GST input / output, Schedule III heads).
+  ASSOCIATION's GST heads sit in a reserved block (`GST_RESERVED`: 1901–1903 input, 2901–2903 output, 2911–2913
+  reverse charge), never among the codes associations number their own heads with (migration 0006 moved existing
+  companies' heads). `importAccounts` lets a product rename one of Ledger's system heads but not change its kind or take
+  a GST head over (listed in `problems`, the account left as it is).
 - **Vouchers are the only way into the books:** `createVoucher` in `services/vouchers.ts` (balanced to the paisa,
   own accounts and parties, no group / inactive accounts, control account (`party_mode` CONTROL: dues, vendors' dues, banks) ⇔ a party of its type;
   a TAG head — and every income / expense head — names any business partner for analysis (needed on new lines,
